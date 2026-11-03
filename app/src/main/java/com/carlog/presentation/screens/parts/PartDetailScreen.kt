@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import coil.compose.AsyncImage
 import com.carlog.R
+import com.carlog.presentation.components.quantityPriceText
 import com.carlog.presentation.components.AttachmentsRow
 import com.carlog.domain.model.Part
 import java.text.SimpleDateFormat
@@ -51,6 +52,8 @@ fun PartDetailScreen(
     // подтверждения во втором диалоге (предлагать ли добавить новую запчасть)
     var breakdownDateMillis by remember { mutableStateOf(System.currentTimeMillis()) }
     var breakdownMileage by remember { mutableStateOf("") }
+    // Сколько штук позиции сломалось; null — все (как до 1.4.1)
+    var brokenCount by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(currentCarMileage) {
         if (breakdownMileage.isBlank() && currentCarMileage > 0) {
             breakdownMileage = currentCarMileage.toString()
@@ -186,6 +189,12 @@ fun PartDetailScreen(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.fillMaxWidth()
                     )
+
+                    BrokenQuantityField(
+                        quantity = part.quantity,
+                        brokenCount = brokenCount ?: part.quantity,
+                        onBrokenCountChange = { brokenCount = it }
+                    )
                 }
             },
             confirmButton = {
@@ -240,7 +249,7 @@ fun PartDetailScreen(
                 TextButton(
                     onClick = {
                         viewModel.dismissReplacePartDialog()
-                        viewModel.markPartAsBroken(part, breakdownDateMillis, breakdownMileage.toIntOrNull() ?: currentCarMileage)
+                        viewModel.markPartAsBroken(part, breakdownDateMillis, breakdownMileage.toIntOrNull() ?: currentCarMileage, brokenCount ?: part.quantity)
                         onNavigateToAddPart(carId)
                     }
                 ) {
@@ -251,7 +260,7 @@ fun PartDetailScreen(
                 TextButton(
                     onClick = {
                         viewModel.dismissReplacePartDialog()
-                        viewModel.markPartAsBroken(part, breakdownDateMillis, breakdownMileage.toIntOrNull() ?: currentCarMileage)
+                        viewModel.markPartAsBroken(part, breakdownDateMillis, breakdownMileage.toIntOrNull() ?: currentCarMileage, brokenCount ?: part.quantity)
                     }
                 ) {
                     Text(stringResource(R.string.no_dont_add))
@@ -482,7 +491,7 @@ private fun PartDetailContent(
                     color = MaterialTheme.colorScheme.primary
                 )
                 
-                InfoRow(label = "Цена запчасти", value = "₽%.2f".format(part.price))
+                InfoRow(label = "Цена запчасти", value = quantityPriceText(part.price, part.quantity))
                 part.servicePrice?.let {
                     InfoRow(label = "Стоимость работы", value = "₽%.2f".format(it))
                 }

@@ -131,20 +131,25 @@ class CarRepository @Inject constructor(
     }
     
     // Максимальный пробег, зафиксированный в записях машины (0 — если записей нет)
-    suspend fun getMaxRecordedMileage(carId: Long): Int {
-        val maxMileages = listOfNotNull(
-            breakdownDao.getMaxMileage(carId),
-            refuelingDao.getMaxMileage(carId),
-            consumableDao.getMaxInstallationMileage(carId),
-            consumableDao.getMaxReplacementMileage(carId),
-            partDao.getMaxMileage(carId),
-            partDao.getMaxBreakdownMileage(carId),
-            accidentDao.getMaxMileage(carId),
-            expenseDao.getMaxMileage(carId),
-            oilTopUpDao.getMaxMileage(carId)
-        )
-        return maxMileages.maxOrNull() ?: 0
-    }
+    suspend fun getMaxRecordedMileage(carId: Long): Int = recordedMaxMileages(carId).maxOrNull() ?: 0
+
+    /**
+     * Максимумы пробега по каждому виду записей машины; пусто — записей с пробегом нет.
+     *
+     * Один список на все пересчёты: раньше он был скопирован в три места и разошёлся —
+     * пробег поломки запчасти видело только предупреждение об уменьшении пробега.
+     */
+    private suspend fun recordedMaxMileages(carId: Long): List<Int> = listOfNotNull(
+        breakdownDao.getMaxMileage(carId),
+        refuelingDao.getMaxMileage(carId),
+        consumableDao.getMaxInstallationMileage(carId),
+        consumableDao.getMaxReplacementMileage(carId),
+        partDao.getMaxMileage(carId),
+        partDao.getMaxBreakdownMileage(carId),
+        accidentDao.getMaxMileage(carId),
+        expenseDao.getMaxMileage(carId),
+        oilTopUpDao.getMaxMileage(carId)
+    )
 
     // Сколько записей машины содержат пробег больше указанного
     suspend fun getRecordsCountAboveMileage(carId: Long, mileage: Int): Int {
@@ -192,18 +197,14 @@ class CarRepository @Inject constructor(
         }
         
         // Ищем новый максимальный пробег через SQL MAX() - быстро!
-        val maxMileages = listOfNotNull(
-            breakdownDao.getMaxMileage(carId),
-            refuelingDao.getMaxMileage(carId),
-            consumableDao.getMaxInstallationMileage(carId),
-            consumableDao.getMaxReplacementMileage(carId),
-            partDao.getMaxMileage(carId),
-            accidentDao.getMaxMileage(carId),
-            expenseDao.getMaxMileage(carId),
-            oilTopUpDao.getMaxMileage(carId)
-        )
+        val recorded = recordedMaxMileages(carId)
+        // Записей с пробегом не осталось — пересчитывать не из чего. Раньше пробег падал
+        // до нуля: машину завели с пробегом 120 000, добавили и удалили одну заправку —
+        // и в карточке «0 км», а с ним и весь отсчёт ресурса расходников
+        if (recorded.isEmpty()) return
 
-        val maxMileage = maxMileages.maxOrNull() ?: 0
+        // Ниже пробега при покупке машина откатиться не может
+        val maxMileage = maxOf(recorded.max(), currentCar.purchaseMileage ?: 0)
         updateMileage(carId, maxMileage)
     }
     
@@ -211,18 +212,7 @@ class CarRepository @Inject constructor(
     suspend fun syncAllCarsMileage() {
         val cars = carDao.getAllCarsOnce()
         cars.forEach { car ->
-            val maxMileages = listOfNotNull(
-                breakdownDao.getMaxMileage(car.id),
-                refuelingDao.getMaxMileage(car.id),
-                consumableDao.getMaxInstallationMileage(car.id),
-                consumableDao.getMaxReplacementMileage(car.id),
-                partDao.getMaxMileage(car.id),
-                accidentDao.getMaxMileage(car.id),
-                expenseDao.getMaxMileage(car.id),
-                oilTopUpDao.getMaxMileage(car.id)
-            )
-            
-            val maxMileage = maxMileages.maxOrNull()
+            val maxMileage = recordedMaxMileages(car.id).maxOrNull()
             if (maxMileage != null && maxMileage > car.currentMileage) {
                 updateMileage(car.id, maxMileage)
             }

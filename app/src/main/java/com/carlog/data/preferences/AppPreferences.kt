@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.carlog.domain.model.OilVolumeUnit
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -37,6 +38,7 @@ class AppPreferences @Inject constructor(
         private val IS_FIRST_LAUNCH_KEY = booleanPreferencesKey("is_first_launch")
         private val WHATS_NEW_SHOWN_FOR_KEY = stringPreferencesKey("whats_new_shown_for")
         private val OIL_CONSUMPTION_ENABLED_KEY = booleanPreferencesKey("oil_consumption_enabled")
+        private val OIL_VOLUME_UNIT_KEY = stringPreferencesKey("oil_volume_unit")
     }
 
     // === Учёт расхода масла ===
@@ -53,6 +55,20 @@ class AppPreferences @Inject constructor(
     suspend fun setOilConsumptionEnabled(enabled: Boolean) {
         dataStore.edit { preferences ->
             preferences[OIL_CONSUMPTION_ENABLED_KEY] = enabled
+        }
+    }
+
+    /**
+     * Единица объёмов масла на экранах (1.4.1): литры или миллилитры. Только показ и ввод —
+     * в базе доливы всегда в литрах, см. [OilVolumeUnit]. По умолчанию литры, как было.
+     */
+    val oilVolumeUnit: Flow<OilVolumeUnit> = dataStore.data.map { preferences ->
+        OilVolumeUnit.fromStored(preferences[OIL_VOLUME_UNIT_KEY])
+    }
+
+    suspend fun setOilVolumeUnit(unit: OilVolumeUnit) {
+        dataStore.edit { preferences ->
+            preferences[OIL_VOLUME_UNIT_KEY] = unit.name
         }
     }
 

@@ -21,6 +21,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.carlog.R
+import com.carlog.presentation.components.quantityPriceText
+import com.carlog.presentation.components.QuantityPriceFields
+import com.carlog.domain.model.QuantityPriceInput
 import com.carlog.domain.model.ConsumableCategories
 import com.carlog.domain.model.ConsumableFormRules
 import com.carlog.domain.model.MaintenanceType
@@ -374,7 +377,7 @@ fun AddBreakdownScreen(
                                     )
                                 }
                                 Text(
-                                    text = "₽%.2f".format(part.price),
+                                    text = quantityPriceText(part.price, part.quantity),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.primary
                                 )
@@ -461,7 +464,7 @@ fun AddBreakdownScreen(
                                 }
                                 consumable.cost?.let { cost ->
                                     Text(
-                                        text = "₽%.2f".format(cost),
+                                        text = quantityPriceText(cost, consumable.quantity),
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.primary
                                     )
@@ -897,7 +900,10 @@ fun AddBreakdownScreen(
             availableCategories = availableCategories,
             defaults = consumableDefaults,
             onCategorySelected = viewModel::loadConsumableDefaults,
-            onDismiss = { editedConsumableIndex = null },
+            onDismiss = {
+                editedConsumableIndex = null
+                viewModel.clearConsumablesError()
+            },
             onConfirm = { consumable ->
                 val success = if (index >= 0) {
                     viewModel.updateTemporaryConsumable(index, consumable)
@@ -927,7 +933,9 @@ private fun ConsumableDialog(
     var customName by remember { mutableStateOf(initial?.customName ?: "") }
     var manufacturer by remember { mutableStateOf(initial?.manufacturer ?: "") }
     var articleNumber by remember { mutableStateOf(initial?.articleNumber ?: "") }
-    var cost by remember { mutableStateOf(initial?.cost?.toString() ?: "") }
+    var costInput by remember {
+        mutableStateOf(QuantityPriceInput.fromSaved(initial?.cost, initial?.quantity ?: 1))
+    }
     var volume by remember { mutableStateOf(initial?.volume?.toString() ?: "") }
     var replacementIntervalMileage by remember {
         mutableStateOf(initial?.replacementIntervalMileage?.toString() ?: "")
@@ -936,6 +944,10 @@ private fun ConsumableDialog(
         mutableStateOf(initial?.replacementIntervalDays?.toString() ?: "")
     }
     var notes by remember { mutableStateOf(initial?.notes ?: "") }
+    // Категория, выбранная в этом окне. Подстановка — только для неё: раньше окно правки
+    // ещё не сохранённого расходника затирало его объём и интервалы подстановкой, если его
+    // категорию выбирали последней, а повторно выбранная категория ничего не подставляла
+    var pickedCategory by remember { mutableStateOf<String?>(null) }
 
     // У сохранённого расходника категория не меняется: на совпадении категории, даты и
     // пробега держится цепочка замен (кого он заменил), и смена задним числом её порвала бы
@@ -944,9 +956,9 @@ private fun ConsumableDialog(
     // Интервалы и объём подставляются по категории — как в отдельной форме расходника,
     // где они берутся из настроек пользователя или из дефолтов категории.
     // У загруженного расходника значения свои, поэтому подстановка его не трогает
-    LaunchedEffect(defaults) {
+    LaunchedEffect(defaults, pickedCategory) {
         val prefill = defaults ?: return@LaunchedEffect
-        if (prefill.category != category) return@LaunchedEffect
+        if (pickedCategory == null || prefill.category != pickedCategory) return@LaunchedEffect
         if (categoryLocked) return@LaunchedEffect
         replacementIntervalMileage = prefill.intervalMileage?.toString() ?: ""
         replacementIntervalDays = prefill.intervalDays?.toString() ?: ""
@@ -956,10 +968,14 @@ private fun ConsumableDialog(
     val needsCustomName = ConsumableFormRules.requiresCustomName(category)
     val needsVolume = ConsumableFormRules.requiresVolume(category)
     val hasReminders = ConsumableFormRules.supportsReminders(category)
+    val hasQuantity = ConsumableFormRules.supportsQuantity(category)
+    // У жидкости количество не спрашивается, и введённое раньше (до смены категории)
+    // не должно умножать её стоимость
+    val effectiveCost = if (hasQuantity) costInput else costInput.withQuantity(1)
     val canConfirm = ConsumableFormRules.canAdd(
         category = category,
         customName = customName,
-        cost = cost,
+        cost = effectiveCost.total?.toString() ?: "",
         volume = volume,
         intervalMileage = replacementIntervalMileage,
         intervalDays = replacementIntervalDays
@@ -1031,6 +1047,7 @@ private fun ConsumableDialog(
                                 text = { Text(cat) },
                                 onClick = {
                                     category = cat
+                                    pickedCategory = cat
                                     categoryExpanded = false
                                     onCategorySelected(cat)
                                 }
@@ -1070,14 +1087,26 @@ private fun ConsumableDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                OutlinedTextField(
-                    value = cost,
-                    onValueChange = { cost = it },
-                    label = { Text(stringResource(R.string.to_consumable_cost)) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.fillMaxWidth(),
-                    isError = cost.isNotBlank() && cost.toDecimalOrNull() == null
-                )
+                if (hasQuantity) {
+                    QuantityPriceFields(
+                        value = costInput,
+                        onValueChange = { costInput = it },
+                        priceLabel = stringResource(R.string.to_consumable_cost),
+                        priceError = if (costInput.price.isNotBlank() && costInput.total == null) {
+                            stringResource(R.string.error_invalid_number)
+                        } else null,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = costInput.price,
+                        onValueChange = { costInput = costInput.withPrice(it) },
+                        label = { Text(stringResource(R.string.to_consumable_cost)) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth(),
+                        isError = costInput.price.isNotBlank() && effectiveCost.total == null
+                    )
+                }
 
                 // Объём — только у жидкостей: у фильтра или колодок литров не бывает
                 if (needsVolume) {
@@ -1135,7 +1164,8 @@ private fun ConsumableDialog(
                                 customName = customName.trim().ifBlank { null },
                                 manufacturer = manufacturer.ifBlank { null },
                                 articleNumber = articleNumber.ifBlank { null },
-                                cost = cost.toDecimalOrNull(),
+                                cost = effectiveCost.total,
+                                quantity = effectiveCost.quantity,
                                 // Работы сервиса у ТО общие, своих у позиции нет — иначе
                                 // их стоимость задвоилась бы со стоимостью работ события
                                 isInstalledAtService = initial?.isInstalledAtService ?: false,

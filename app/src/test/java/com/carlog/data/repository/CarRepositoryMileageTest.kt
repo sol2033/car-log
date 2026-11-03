@@ -70,4 +70,46 @@ class CarRepositoryMileageTest {
 
         coVerify { carDao.updateMileage(1, 98_000, any()) }
     }
+
+    /** Машину завели с пробегом 120 000, добавили и удалили одну заправку — было «0 км» */
+    @Test
+    fun `удаление последней записи не обнуляет пробег`() = runTest {
+        val bare = CarRepository(
+            carDao, nullDaos.breakdown, nullDaos.refueling, nullDaos.consumable, nullDaos.part,
+            nullDaos.accident, nullDaos.expense, mockk(relaxed = true), nullDaos.oil, mockk(relaxed = true)
+        )
+        coEvery { carDao.getCarByIdOnce(1) } returns car.copy(currentMileage = 120_000)
+
+        bare.updateCarMileageAfterDelete(1, 120_000)
+
+        coVerify(exactly = 0) { carDao.updateMileage(any(), any(), any()) }
+    }
+
+    @Test
+    fun `после удаления пробег не опускается ниже пробега покупки`() = runTest {
+        coEvery { carDao.getCarByIdOnce(1) } returns car.copy(purchaseMileage = 97_000)
+        coEvery { refuelingDao.getMaxMileage(1) } returns 90_000
+        coEvery { oilTopUpDao.getMaxMileage(1) } returns null
+
+        repository.updateCarMileageAfterDelete(1, 100_000)
+
+        coVerify { carDao.updateMileage(1, 97_000, any()) }
+    }
+
+    /** DAO, у которых записей нет: каждый максимум — null */
+    private val nullDaos = object {
+        val breakdown = mockk<BreakdownDao> { coEvery { getMaxMileage(any()) } returns null }
+        val refueling = mockk<RefuelingDao> { coEvery { getMaxMileage(any()) } returns null }
+        val consumable = mockk<ConsumableDao> {
+            coEvery { getMaxInstallationMileage(any()) } returns null
+            coEvery { getMaxReplacementMileage(any()) } returns null
+        }
+        val part = mockk<PartDao> {
+            coEvery { getMaxMileage(any()) } returns null
+            coEvery { getMaxBreakdownMileage(any()) } returns null
+        }
+        val accident = mockk<AccidentDao> { coEvery { getMaxMileage(any()) } returns null }
+        val expense = mockk<ExpenseDao> { coEvery { getMaxMileage(any()) } returns null }
+        val oil = mockk<OilTopUpDao> { coEvery { getMaxMileage(any()) } returns null }
+    }
 }

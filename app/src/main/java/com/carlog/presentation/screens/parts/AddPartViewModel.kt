@@ -9,6 +9,7 @@ import com.carlog.data.repository.NameSuggestionRepository
 import com.carlog.data.repository.CarRepository
 import com.carlog.data.repository.PartRepository
 import com.carlog.domain.model.Part
+import com.carlog.domain.model.QuantityPriceInput
 import com.carlog.presentation.components.orphanPhotosToDelete
 import com.carlog.util.FileHelper
 import com.carlog.domain.model.BreakdownFormRules
@@ -35,7 +36,8 @@ data class AddPartState(
     val installDate: Long = System.currentTimeMillis(),
     val installMileage: String = "",
     val installationType: String = "Самостоятельно",
-    val price: String = "",
+    // Количество и цена: цена может быть введена за штуку или за все, в БД — сумма
+    val priceInput: QuantityPriceInput = QuantityPriceInput(),
     val servicePrice: String = "",
     val serviceName: String = "",
     val serviceAddress: String = "",
@@ -116,7 +118,7 @@ class AddPartViewModel @Inject constructor(
                         installDate = part.installDate,
                         installMileage = part.installMileage.toString(),
                         installationType = part.installationType,
-                        price = part.price.toString(),
+                        priceInput = QuantityPriceInput.fromSaved(part.price, part.quantity),
                         servicePrice = part.servicePrice?.toString() ?: "",
                         serviceName = part.serviceName ?: "",
                         serviceAddress = part.serviceAddress ?: "",
@@ -178,10 +180,10 @@ class AddPartViewModel @Inject constructor(
         )
     }
     
-    fun updatePrice(price: String) {
+    fun updatePriceInput(input: QuantityPriceInput) {
         _state.value = _state.value.copy(
-            price = price,
-            priceError = if (price.isNotBlank()) null else _state.value.priceError
+            priceInput = input,
+            priceError = if (input.price.isNotBlank()) null else _state.value.priceError
         )
     }
     
@@ -238,14 +240,17 @@ class AddPartViewModel @Inject constructor(
         // Запись ещё не догрузилась — сохранять нельзя: обновлять нечего,
         // а вставка создала бы дубликат
         if (currentState.partId != null && currentState.originalPart == null) return
+        // Второе нажатие до того, как кнопка погасла (или пока экран закрывается),
+        // запускало второе сохранение — у новой записи появлялся дубликат
+        if (currentState.isSaving || currentState.isSaved) return
 
         // Validation
         val nameError = if (currentState.name.isBlank()) "Обязательное поле" else null
         val installMileageError = BreakdownFormRules.mileageError(currentState.installMileage)
         // Цена уходила в toDouble() — на русской раскладке «1250,50» роняло сохранение
         val priceError = when {
-            currentState.price.isBlank() -> "Обязательное поле"
-            currentState.price.toDecimalOrNull() == null -> "Введите стоимость числом"
+            currentState.priceInput.price.isBlank() -> "Обязательное поле"
+            currentState.priceInput.total == null -> "Введите стоимость числом"
             else -> null
         }
         
@@ -264,13 +269,14 @@ class AddPartViewModel @Inject constructor(
             return
         }
         
+        // Флаг ставится до запуска корутины: внутри неё он появлялся бы с задержкой диспетчера
+        _state.value = currentState.copy(isSaving = true, error = null)
         viewModelScope.launch {
             try {
-                _state.value = currentState.copy(isSaving = true, error = null)
-                
                 val currentTime = System.currentTimeMillis()
                 val installMileage = currentState.installMileage.toMileageOrNull() ?: 0
-                val price = currentState.price.toDecimalOrNull() ?: 0.0
+                val price = currentState.priceInput.total ?: 0.0
+                val quantity = currentState.priceInput.quantity
                 val servicePriceValue = currentState.servicePrice.toDecimalOrNull()
                 
                 val original = currentState.originalPart
@@ -288,6 +294,7 @@ class AddPartViewModel @Inject constructor(
                         installMileage = installMileage,
                         installationType = currentState.installationType,
                         price = price,
+                        quantity = quantity,
                         servicePrice = servicePriceValue,
                         serviceName = currentState.serviceName.ifBlank { null },
                         serviceAddress = currentState.serviceAddress.ifBlank { null },
@@ -309,6 +316,7 @@ class AddPartViewModel @Inject constructor(
                         installMileage = installMileage,
                         installationType = currentState.installationType,
                         price = price,
+                        quantity = quantity,
                         servicePrice = servicePriceValue,
                         serviceName = currentState.serviceName.ifBlank { null },
                         serviceAddress = currentState.serviceAddress.ifBlank { null },

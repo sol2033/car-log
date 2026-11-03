@@ -37,6 +37,7 @@ fun SettingsScreen(
     val currency by viewModel.currency.collectAsState()
     val language by viewModel.language.collectAsState()
     val oilConsumptionEnabled by viewModel.oilConsumptionEnabled.collectAsState()
+    val oilVolumeUnit by viewModel.oilVolumeUnit.collectAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -109,6 +110,36 @@ fun SettingsScreen(
                     viewModel.setOilConsumptionEnabled(!oilConsumptionEnabled)
                 }
             )
+
+            // Единица — только когда учёт включён: без него объёмов масла нигде не видно
+            if (oilConsumptionEnabled) {
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.settings_oil_unit)) },
+                    supportingContent = {
+                        Column {
+                            Text(stringResource(R.string.settings_oil_unit_subtitle))
+                            Spacer(Modifier.height(8.dp))
+                            val units = com.carlog.domain.model.OilVolumeUnit.entries
+                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                units.forEachIndexed { index, unit ->
+                                    SegmentedButton(
+                                        selected = oilVolumeUnit == unit,
+                                        onClick = { viewModel.setOilVolumeUnit(unit) },
+                                        shape = SegmentedButtonDefaults.itemShape(index, units.size)
+                                    ) {
+                                        Text(
+                                            stringResource(
+                                                if (unit == com.carlog.domain.model.OilVolumeUnit.LITERS) R.string.oil_unit_liters_option
+                                                else R.string.oil_unit_milliliters_option
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                )
+            }
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 

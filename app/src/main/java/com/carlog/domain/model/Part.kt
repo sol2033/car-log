@@ -27,6 +27,7 @@ data class Part(
     val installDate: Long,
     val installMileage: Int,
     val installationType: String, // "Самостоятельно", "Сервис"
+    // Сумма за всю позицию, а не цена штуки: её читают статистика и стоимость события
     val price: Double,
     val servicePrice: Double? = null,
     val serviceName: String? = null,
@@ -41,6 +42,8 @@ data class Part(
     // Показывать ли запись в модуле «Запчасти». Мелочь вроде прокладок можно скрыть:
     // стоимость и привязка к событию сохраняются, из списка запчастей запись пропадает
     val showInPartsList: Boolean = true,
+    // Сколько штук в позиции (две шаровые). Цена штуки не хранится — это price / quantity
+    val quantity: Int = 1,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 )

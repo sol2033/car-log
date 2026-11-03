@@ -573,7 +573,22 @@ fun NavGraph(
                 },
                 onNavigateToConsumables = {
                     navController.navigate(Screen.Consumables.createRoute(carId))
+                },
+                onNavigateToReport = {
+                    navController.navigate(Screen.ReportExport.createRoute(carId))
                 }
+            )
+        }
+
+        // Отчёт в PDF — вход с экрана статистики
+        composable(
+            route = Screen.ReportExport.route,
+            arguments = listOf(
+                navArgument("carId") { type = NavType.LongType }
+            )
+        ) {
+            com.carlog.presentation.screens.report.ReportExportScreen(
+                onNavigateBack = { navController.popBackStack() }
             )
         }
         

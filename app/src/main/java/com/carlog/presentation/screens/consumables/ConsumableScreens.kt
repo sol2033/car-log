@@ -27,6 +27,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.carlog.R
+import com.carlog.presentation.components.quantityPriceText
 import com.carlog.domain.model.Consumable
 import com.carlog.domain.model.ConsumableCategories
 import com.carlog.util.ConsumableStatus
@@ -227,12 +228,23 @@ fun AddConsumableScreen(
                     }
                 }
                 
+                // Количество задаётся в окне ТО; здесь его нет, но стоимость — сумма за все
+                // штуки, и без подсказки «2 000» у четырёх свечей читалось бы как цена одной
+                val quantity = state.originalConsumable?.quantity ?: 1
                 OutlinedTextField(
                     value = state.cost,
                     onValueChange = viewModel::updateCost,
                     label = { Text(stringResource(R.string.cost_rub)) },
                     isError = state.costError != null,
-                    supportingText = state.costError?.let { { Text(it) } },
+                    supportingText = when {
+                        state.costError != null -> {
+                            { Text(state.costError!!) }
+                        }
+                        quantity > 1 -> {
+                            { Text(stringResource(R.string.price_total_for_quantity, quantity)) }
+                        }
+                        else -> null
+                    },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -762,7 +774,7 @@ fun ConsumableDetailContent(
                 DetailRow("Категория", consumable.category)
                 consumable.manufacturer?.let { DetailRow("Производитель", it) }
                 consumable.articleNumber?.let { DetailRow("Артикул", it) }
-                consumable.cost?.let { DetailRow("Стоимость", "$it ₽") }
+                consumable.cost?.let { DetailRow("Стоимость", quantityPriceText(it, consumable.quantity)) }
                 DetailRow("Установлен в сервисе", if (consumable.isInstalledAtService) "Да" else "Нет")
                 consumable.volume?.let { DetailRow("Объем", "$it л") }
             }

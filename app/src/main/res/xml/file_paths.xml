@@ -4,4 +4,6 @@
     <files-path name="documents" path="documents/" />
     <!-- Файл диагностического журнала, который пользователь прикладывает к письму -->
     <files-path name="diagnostics" path="diagnostics/" />
+    <!-- Отчёт в PDF: лежит во временной папке до следующего экспорта, отдаётся просмотрщику и «Поделиться» -->
+    <cache-path name="reports" path="reports/" />
 </paths>

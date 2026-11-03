@@ -78,6 +78,12 @@
                 android:value="androidx.startup"
                 tools:node="remove" />
         </provider>
+        <activity android:name=".integration.LadogaConnectActivity"
+            android:exported="true" android:excludeFromRecents="true"
+            android:theme="@style/Theme.CarLog" />
+        <provider android:name=".integration.LadogaProvider"
+            android:authorities="${applicationId}.ladoga"
+            android:exported="false" android:grantUriPermissions="true" />
     </application>
 
 </manifest>

@@ -59,8 +59,8 @@ fun PartsScreen(
                 .fillMaxSize()
                 .padding(paddingValues)
         ) {
-            // Filter chips
-            FilterChips(
+            // Фильтр — выпадающий список
+            FilterDropdown(
                 currentFilter = uiState.filter,
                 onFilterSelected = viewModel::setFilter,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
@@ -116,8 +116,8 @@ fun PartsScreen(
                                 currentCarMileage = uiState.currentCarMileage,
                                 onPartClick = { onNavigateToPartDetail(carId, part.id) },
                                 onDeleteClick = { viewModel.deletePart(part) },
-                                onMarkAsBroken = { date, mileage ->
-                                    viewModel.markPartAsBroken(part, date, mileage)
+                                onMarkAsBroken = { date, mileage, count ->
+                                    viewModel.markPartAsBroken(part, date, mileage, count)
                                 }
                             )
                         }
@@ -185,58 +185,84 @@ private fun SortChips(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/** Порядок пунктов выпадающего списка — тот же, что был у ряда чипов */
+private val PART_FILTERS = listOf(
+    PartFilter.All,
+    PartFilter.Active,
+    PartFilter.Broken,
+    PartFilter.OnlyAccident,
+    PartFilter.WithoutAccident,
+    PartFilter.Repair,
+    PartFilter.Tuning,
+    PartFilter.Hidden
+)
+
 @Composable
-private fun FilterChips(
+private fun partFilterLabel(filter: PartFilter): String = stringResource(
+    when (filter) {
+        PartFilter.All -> R.string.filter_all
+        PartFilter.Active -> R.string.filter_active
+        PartFilter.Broken -> R.string.filter_broken
+        PartFilter.OnlyAccident -> R.string.filter_accident_only
+        PartFilter.WithoutAccident -> R.string.filter_no_accident
+        PartFilter.Repair -> R.string.filter_repair
+        PartFilter.Tuning -> R.string.filter_tuning
+        PartFilter.Hidden -> R.string.filter_hidden
+    }
+)
+
+/**
+ * Фильтр списка — одно поле с выпадающим списком, как выбор периода в статистике.
+ * Раньше здесь было восемь чипов в два-три ряда, и они съедали пол-экрана над списком.
+ */
+@Composable
+private fun FilterDropdown(
     currentFilter: PartFilter,
     onFilterSelected: (PartFilter) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    FlowRow(
-        modifier = modifier,
+    var expanded by remember { mutableStateOf(false) }
+
+    Row(
+        modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        FilterChip(
-            selected = currentFilter == PartFilter.All,
-            onClick = { onFilterSelected(PartFilter.All) },
-            label = { Text(stringResource(R.string.filter_all)) }
+        Text(
+            text = stringResource(R.string.parts_filter_label),
+            style = MaterialTheme.typography.bodyMedium
         )
-        FilterChip(
-            selected = currentFilter == PartFilter.Active,
-            onClick = { onFilterSelected(PartFilter.Active) },
-            label = { Text(stringResource(R.string.filter_active)) }
-        )
-        FilterChip(
-            selected = currentFilter == PartFilter.Broken,
-            onClick = { onFilterSelected(PartFilter.Broken) },
-            label = { Text(stringResource(R.string.filter_broken)) }
-        )
-        FilterChip(
-            selected = currentFilter == PartFilter.OnlyAccident,
-            onClick = { onFilterSelected(PartFilter.OnlyAccident) },
-            label = { Text(stringResource(R.string.filter_accident_only)) }
-        )
-        FilterChip(
-            selected = currentFilter == PartFilter.WithoutAccident,
-            onClick = { onFilterSelected(PartFilter.WithoutAccident) },
-            label = { Text(stringResource(R.string.filter_no_accident)) }
-        )
-        FilterChip(
-            selected = currentFilter == PartFilter.Repair,
-            onClick = { onFilterSelected(PartFilter.Repair) },
-            label = { Text("Ремонт") }
-        )
-        FilterChip(
-            selected = currentFilter == PartFilter.Tuning,
-            onClick = { onFilterSelected(PartFilter.Tuning) },
-            label = { Text("Тюнинг") }
-        )
-        FilterChip(
-            selected = currentFilter == PartFilter.Hidden,
-            onClick = { onFilterSelected(PartFilter.Hidden) },
-            label = { Text(stringResource(R.string.filter_hidden)) }
-        )
+
+        Box(modifier = Modifier.weight(1f)) {
+            OutlinedButton(
+                onClick = { expanded = true },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = partFilterLabel(currentFilter),
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(Icons.Default.ArrowDropDown, contentDescription = null)
+            }
+
+            DropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false }
+            ) {
+                PART_FILTERS.forEach { filter ->
+                    DropdownMenuItem(
+                        text = { Text(partFilterLabel(filter)) },
+                        leadingIcon = if (filter == currentFilter) {
+                            { Icon(Icons.Default.Check, contentDescription = null) }
+                        } else null,
+                        onClick = {
+                            onFilterSelected(filter)
+                            expanded = false
+                        }
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -247,7 +273,7 @@ private fun PartCard(
     currentCarMileage: Int,
     onPartClick: () -> Unit,
     onDeleteClick: () -> Unit,
-    onMarkAsBroken: (Long, Int) -> Unit = { _, _ -> }
+    onMarkAsBroken: (date: Long, mileage: Int, brokenCount: Int) -> Unit = { _, _, _ -> }
 ) {
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showMarkBrokenDialog by remember { mutableStateOf(false) }
@@ -266,7 +292,10 @@ private fun PartCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = part.name,
+                        // Две шаровые в одной записи: без количества цена выглядела бы ценой одной
+                        text = if (part.quantity > 1) {
+                            "${part.name} · ${stringResource(R.string.quantity_short, part.quantity)}"
+                        } else part.name,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
@@ -575,6 +604,7 @@ private fun PartCard(
     if (showMarkBrokenDialog) {
         var breakdownDateMillis by remember { mutableStateOf(System.currentTimeMillis()) }
         var breakdownMileage by remember { mutableStateOf("") }
+        var brokenCount by remember { mutableStateOf(part.quantity) }
         var showDatePicker by remember { mutableStateOf(false) }
         
         val dateFormat = SimpleDateFormat("dd.MM.yyyy", Locale.getDefault())
@@ -608,6 +638,12 @@ private fun PartCard(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.fillMaxWidth()
                     )
+
+                    BrokenQuantityField(
+                        quantity = part.quantity,
+                        brokenCount = brokenCount,
+                        onBrokenCountChange = { brokenCount = it }
+                    )
                 }
             },
             confirmButton = {
@@ -615,7 +651,7 @@ private fun PartCard(
                     onClick = {
                         val mileage = breakdownMileage.toIntOrNull()
                         if (mileage != null && mileage > 0) {
-                            onMarkAsBroken(breakdownDateMillis, mileage)
+                            onMarkAsBroken(breakdownDateMillis, mileage, brokenCount)
                             showMarkBrokenDialog = false
                         }
                     },

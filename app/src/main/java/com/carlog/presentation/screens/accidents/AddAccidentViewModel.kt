@@ -140,6 +140,7 @@ class AddAccidentViewModel @Inject constructor(
                             manufacturer = part.manufacturer ?: "",
                             partNumber = part.partNumber ?: "",
                             price = part.price,
+                            quantity = part.quantity,
                             notes = part.notes ?: "",
                             photosPaths = part.photosPaths ?: emptyList(),
                             showInPartsList = part.showInPartsList,
@@ -394,6 +395,9 @@ class AddAccidentViewModel @Inject constructor(
 
         // Запись ещё не догрузилась — сохранять нельзя: вставка создала бы дубликат
         if (currentState.accidentId != null && !currentState.isLoaded) return
+        // Второе нажатие до того, как кнопка погасла (или пока экран закрывается),
+        // запускало второе сохранение — у новой записи появлялся дубликат
+        if (currentState.isSaving || currentState.isSaved) return
 
         // Validation
         val mileageError = BreakdownFormRules.mileageError(currentState.mileage)
@@ -426,10 +430,10 @@ class AddAccidentViewModel @Inject constructor(
             return
         }
         
+        // Флаг ставится до запуска корутины: внутри неё он появлялся бы с задержкой диспетчера
+        _state.value = currentState.copy(isSaving = true, error = null)
         viewModelScope.launch {
             try {
-                _state.value = currentState.copy(isSaving = true, error = null)
-                
                 val currentTime = System.currentTimeMillis()
                 // Пробег разбираем один раз: раньше toInt() по сырой строке стоял
                 // в четырёх местах и ронял сохранение в catch
@@ -459,6 +463,7 @@ class AddAccidentViewModel @Inject constructor(
                                     installDate = currentState.date,
                                     installMileage = mileage,
                                     price = addedPart.price,
+                                    quantity = addedPart.quantity,
                                     photosPaths = addedPart.photosPaths.ifEmpty { null },
                                     notes = addedPart.notes.ifBlank {
                                         "Установлена после ДТП ${formatDate(currentState.date)}"
@@ -479,6 +484,7 @@ class AddAccidentViewModel @Inject constructor(
                                     installMileage = mileage,
                                     installationType = "ДТП",
                                     price = addedPart.price,
+                                    quantity = addedPart.quantity,
                                     servicePrice = null,
                                     photosPaths = addedPart.photosPaths.ifEmpty { null },
                                     notes = addedPart.notes.ifBlank {

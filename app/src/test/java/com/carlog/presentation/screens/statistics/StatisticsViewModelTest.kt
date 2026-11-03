@@ -133,6 +133,9 @@ class StatisticsViewModelTest {
         SavedStateHandle(mapOf("carId" to 1L))
     )
 
+    /** ДТП с 1.4.1 по умолчанию исключены — тесты денег аварий включают их галочкой */
+    private fun viewModelWithAccidents() = viewModel().also { it.toggleExcludeAccidents() }
+
     private fun part(id: Long, price: Double, mileage: Int = 90_000) = Part(
         id = id,
         carId = 1,
@@ -225,7 +228,7 @@ class StatisticsViewModelTest {
         every { accidentDao.getAccidentsByPeriod(1, any(), any()) } returns
             flowOf(listOf(accident(partIds = listOf(10), repairCost = 5_000.0)))
 
-        val vm = viewModel()
+        val vm = viewModelWithAccidents()
         advanceUntilIdle()
 
         val general = vm.uiState.value.statistics.general!!
@@ -244,7 +247,7 @@ class StatisticsViewModelTest {
         every { accidentDao.getAccidentsByPeriod(1, any(), any()) } returns
             flowOf(listOf(accident(partIds = listOf(10), repairCost = 5_000.0)))
 
-        val vm = viewModel()
+        val vm = viewModelWithAccidents()
         advanceUntilIdle()
 
         assertEquals(0.0, vm.uiState.value.statistics.general!!.costPerKm, 0.0001)
@@ -280,7 +283,7 @@ class StatisticsViewModelTest {
         every { accidentDao.getAccidentsByPeriod(1, any(), any()) } returns
             flowOf(listOf(accident(partIds = null, repairCost = 50_000.0, mileage = 10_000)))
 
-        val vm = viewModel()
+        val vm = viewModelWithAccidents()
         advanceUntilIdle()
 
         vm.setMileageFilter(MileageFilter.CustomRange(80_000, 100_000))
@@ -290,20 +293,42 @@ class StatisticsViewModelTest {
         assertEquals(null, vm.uiState.value.statistics.general)
     }
 
+    /** 1.4.1: при входе в статистику ДТП исключены, галочка возвращает их в расчёт */
     @Test
-    fun `исключение ДТП убирает аварии из расчёта`() = runTest(dispatcher) {
+    fun `ДТП по умолчанию исключены и включаются галочкой`() = runTest(dispatcher) {
         every { accidentDao.getAccidentsByPeriod(1, any(), any()) } returns
             flowOf(listOf(accident(partIds = null, repairCost = 50_000.0)))
 
         val vm = viewModel()
         advanceUntilIdle()
 
-        assertEquals(50_000.0, vm.uiState.value.statistics.general!!.totalCost, 0.01)
+        assertEquals(true, vm.uiState.value.excludeAccidents)
+        assertEquals(null, vm.uiState.value.statistics.general)
 
         vm.toggleExcludeAccidents()
         advanceUntilIdle()
 
-        assertEquals(null, vm.uiState.value.statistics.general)
+        assertEquals(50_000.0, vm.uiState.value.statistics.general!!.totalCost, 0.01)
+    }
+
+    /**
+     * Регрессия: при исключённых ДТП их запчасти переставали считаться «запчастями события»
+     * и попадали в «Ремонты» как отдельные — авария возвращалась в статистику через запчасти.
+     * Пока галочка по умолчанию была снята, это мало кто видел; с 1.4.1 исключение — дефолт.
+     */
+    @Test
+    fun `исключённое ДТП не протекает в ремонты через свои запчасти`() = runTest(dispatcher) {
+        every { partDao.getPartsByCarId(1) } returns
+            flowOf(listOf(part(10, 5_000.0), part(11, 700.0).copy(installationType = "Самостоятельно")))
+        every { accidentDao.getAccidentsByPeriod(1, any(), any()) } returns
+            flowOf(listOf(accident(partIds = listOf(10), repairCost = 5_000.0)))
+
+        val vm = viewModel()
+        advanceUntilIdle()
+
+        val general = vm.uiState.value.statistics.general!!
+        assertEquals("осталась только отдельная запчасть", 700.0, general.totalCost, 0.01)
+        assertEquals(700.0, vm.uiState.value.statistics.repairs!!.totalRepairsCost, 0.01)
     }
 
     private fun consumable(
@@ -835,7 +860,7 @@ class StatisticsViewModelTest {
         every { accidentDao.getAccidentsByPeriod(1, any(), any()) } returns
             flowOf(listOf(accident(partIds = null, repairCost = 20_000.0, compensationPaid = 30_000.0)))
 
-        val vm = viewModel()
+        val vm = viewModelWithAccidents()
         advanceUntilIdle()
 
         val general = vm.uiState.value.statistics.general!!
@@ -848,7 +873,7 @@ class StatisticsViewModelTest {
         every { accidentDao.getAccidentsByPeriod(1, any(), any()) } returns
             flowOf(listOf(accident(partIds = null, repairCost = 50_000.0, kaskoPayout = 30_000.0)))
 
-        val vm = viewModel()
+        val vm = viewModelWithAccidents()
         advanceUntilIdle()
 
         assertEquals(
@@ -869,7 +894,7 @@ class StatisticsViewModelTest {
         every { accidentDao.getAccidentsByPeriod(1, any(), any()) } returns
             flowOf(listOf(accident(partIds = null, repairCost = 20_000.0, kaskoPayout = 100_000.0)))
 
-        val vm = viewModel()
+        val vm = viewModelWithAccidents()
         advanceUntilIdle()
 
         val general = vm.uiState.value.statistics.general!!
@@ -884,7 +909,7 @@ class StatisticsViewModelTest {
         every { accidentDao.getAccidentsByPeriod(1, any(), any()) } returns
             flowOf(listOf(accident(partIds = null, repairCost = 0.0, compensationPaid = 90_000.0)))
 
-        val vm = viewModel()
+        val vm = viewModelWithAccidents()
         advanceUntilIdle()
 
         val general = vm.uiState.value.statistics.general!!

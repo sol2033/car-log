@@ -20,6 +20,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.carlog.R
+import com.carlog.presentation.components.QuantityPriceFields
 import com.carlog.presentation.components.AttachmentsPicker
 import com.carlog.presentation.components.NameSuggestionChips
 import java.text.SimpleDateFormat
@@ -204,13 +205,11 @@ fun AddPartScreen(
                     color = MaterialTheme.colorScheme.primary
                 )
                 
-                OutlinedTextField(
-                    value = state.price,
-                    onValueChange = viewModel::updatePrice,
-                    label = { Text(stringResource(R.string.part_price)) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    isError = state.priceError != null,
-                    supportingText = state.priceError?.let { { Text(it) } },
+                QuantityPriceFields(
+                    value = state.priceInput,
+                    onValueChange = viewModel::updatePriceInput,
+                    priceLabel = stringResource(R.string.part_price),
+                    priceError = state.priceError,
                     modifier = Modifier.fillMaxWidth()
                 )
                 
@@ -246,7 +245,7 @@ fun AddPartScreen(
                     )
                 }
                 
-                val totalCost = (state.price.toDecimalOrNull() ?: 0.0) +
+                val totalCost = (state.priceInput.total ?: 0.0) +
                         (state.servicePrice.toDecimalOrNull() ?: 0.0)
                 
                 if (totalCost > 0) {

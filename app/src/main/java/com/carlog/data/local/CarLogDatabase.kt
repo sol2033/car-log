@@ -41,7 +41,7 @@ import com.carlog.domain.model.TollPayment
         OilTopUp::class,
         TollPayment::class
     ],
-    version = 28,
+    version = 29,
     exportSchema = true
 )
 @TypeConverters(Converters::class)

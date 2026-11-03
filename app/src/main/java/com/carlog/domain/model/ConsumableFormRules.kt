@@ -15,6 +15,13 @@ object ConsumableFormRules {
     fun requiresVolume(category: String): Boolean =
         ConsumableCategories.FLUID_CATEGORIES.contains(category)
 
+    /**
+     * Количество штук спрашиваем у всего, что считается штуками (четыре свечи, две щётки),
+     * но не у жидкостей: у них есть объём, и «2 масла» читалось бы как два масла в двигателе.
+     */
+    fun supportsQuantity(category: String): Boolean =
+        category.isNotBlank() && !requiresVolume(category)
+
     /** У позиции «Другое» вместо категории показывается введённое пользователем название */
     fun requiresCustomName(category: String): Boolean =
         category == ConsumableCategories.OTHER

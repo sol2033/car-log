@@ -21,6 +21,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.carlog.R
+import com.carlog.presentation.components.quantityPriceText
 import com.carlog.presentation.components.AttachmentsPicker
 import com.carlog.presentation.screens.accidents.AddAccidentViewModel
 import com.carlog.presentation.components.EventPart
@@ -262,7 +263,7 @@ fun RepairSection(
                                     }
                                 }
                                 Text(
-                                    text = "${part.price} ₽",
+                                    text = quantityPriceText(part.price, part.quantity),
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.Bold
                                 )

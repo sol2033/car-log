@@ -630,3 +630,15 @@ val MIGRATION_27_28 = object : Migration(27, 28) {
     }
 }
 
+/**
+ * Количество штук в позиции (1.4.1): `parts.quantity` и `consumables.quantity`.
+ *
+ * Цена и стоимость по-прежнему хранят **сумму за позицию**, поэтому существующие записи
+ * получают 1 и ничего не пересчитывают: каждая из них и была одной позицией с итоговой ценой.
+ */
+val MIGRATION_28_29 = object : Migration(28, 29) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE parts ADD COLUMN quantity INTEGER NOT NULL DEFAULT 1")
+        db.execSQL("ALTER TABLE consumables ADD COLUMN quantity INTEGER NOT NULL DEFAULT 1")
+    }
+}

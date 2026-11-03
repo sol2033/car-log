@@ -79,6 +79,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val themeMode by appPreferences.themeMode.collectAsState(initial = ThemeMode.SYSTEM)
             val currency by appPreferences.currency.collectAsState(initial = com.carlog.data.preferences.Currency.RUB)
+            val oilVolumeUnit by appPreferences.oilVolumeUnit.collectAsState(initial = com.carlog.domain.model.OilVolumeUnit.LITERS)
             val isFirstLaunch by appPreferences.isFirstLaunch.collectAsState(initial = null)
             val systemDarkTheme = isSystemInDarkTheme()
 
@@ -110,7 +111,10 @@ class MainActivity : ComponentActivity() {
                 }
 
                 CarLogTheme(darkTheme = darkTheme) {
-                    CompositionLocalProvider(LocalCurrency provides currency) {
+                    CompositionLocalProvider(
+                        LocalCurrency provides currency,
+                        com.carlog.presentation.util.LocalOilVolumeUnit provides oilVolumeUnit
+                    ) {
                         // imePadding на корне вместо повтора в каждом экране.
                         // Приложение работает edge-to-edge (enableEdgeToEdge выше), поэтому
                         // окно под клавиатуру НЕ сжимается: без этой строки поле ввода внизу

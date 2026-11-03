@@ -44,6 +44,9 @@ data class Consumable(
     // Задаётся одним из двух способов — в мл или долей щупа (0..1 от MIN–MAX); null — не указано
     val oilLevelDropMl: Int? = null,
     val oilLevelDropFraction: Double? = null,
+    // Сколько штук (четыре свечи); cost — сумма за все. У жидкостей количество не
+    // спрашивается — для них есть объём
+    val quantity: Int = 1,
     val createdAt: Long,
     val updatedAt: Long
 )

@@ -16,6 +16,8 @@ import com.carlog.domain.model.MaintenanceType
  * @property maintenanceType ремонт это или тюнинг. Тип живёт у позиции, а не у события:
  * за один заезд в сервис могут поменять сломанный рычаг и поставить защиту картера,
  * и деньги должны разойтись по разным категориям статистики.
+ * @property price сумма за позицию целиком, а не цена штуки — см. [com.carlog.domain.model.PriceMode].
+ * @property quantity сколько штук (две шаровые); цена штуки выводится из [price].
  * @property partId id уже сохранённой записи (при редактировании события); null — ещё не создана.
  * @property photosPaths файлы уже скопированы в хранилище, поэтому при отказе от события
  * их нужно чистить — см. [orphanPhotosToDelete].
@@ -25,6 +27,7 @@ data class EventPart(
     val manufacturer: String = "",
     val partNumber: String = "",
     val price: Double,
+    val quantity: Int = 1,
     val notes: String = "",
     val photosPaths: List<String> = emptyList(),
     val showInPartsList: Boolean = true,

@@ -1,11 +1,13 @@
 package com.carlog.data.repository
 
+import com.carlog.data.local.DbTransaction
 import com.carlog.data.local.dao.AccidentDao
 import com.carlog.data.local.dao.BreakdownDao
 import com.carlog.data.local.dao.PartDao
 import com.carlog.domain.model.Accident
 import com.carlog.domain.model.Breakdown
 import com.carlog.domain.model.Part
+import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
@@ -13,8 +15,13 @@ import io.mockk.slot
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
 
 /**
  * Удаление запчасти обязано убрать ссылку на неё из событий: внешнего ключа у
@@ -27,7 +34,7 @@ class PartRepositoryTest {
     private val breakdownDao = mockk<BreakdownDao>(relaxed = true)
     private val accidentDao = mockk<AccidentDao>(relaxed = true)
 
-    private val repository = PartRepository(partDao, breakdownDao, accidentDao)
+    private val repository = PartRepository(partDao, breakdownDao, accidentDao, ImmediateTransaction)
 
     private val part = Part(
         id = 7,
@@ -126,4 +133,82 @@ class PartRepositoryTest {
         coVerify(exactly = 0) { breakdownDao.updateBreakdown(any()) }
         coVerify { partDao.deletePart(part) }
     }
+
+    // region Поломка части позиции (1.4.1)
+
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    private val pair = part.copy(price = 3_000.0, quantity = 2)
+
+    @Test
+    fun `сломались все штуки — только отметка, без новой записи`() = runTest {
+        repository.markBroken(pair, brokenCount = 2, breakdownDate = 5_000, breakdownMileage = 55_000)
+
+        coVerify { partDao.updatePart(match { it.id == 7L && it.isBroken && it.quantity == 2 }) }
+        coVerify(exactly = 0) { partDao.insertPart(any()) }
+        coVerify(exactly = 0) { breakdownDao.updateBreakdown(any()) }
+    }
+
+    /**
+     * Остаток обязан встать в привязки события рядом с исходной записью: иначе статистика
+     * сочтёт его отдельной покупкой, и его цена войдёт в расходы второй раз.
+     */
+    @Test
+    fun `рабочий остаток встаёт в привязки обслуживания и ДТП`() = runTest {
+        every { breakdownDao.getBreakdownsByCarId(1) } returns flowOf(
+            listOf(breakdown(id = 10, partIds = listOf(7, 8)), breakdown(id = 11, partIds = listOf(9)))
+        )
+        every { accidentDao.getAccidentsByCarId(1) } returns
+            flowOf(listOf(accident(id = 20, partIds = listOf(7))))
+        coEvery { partDao.insertPart(any()) } returns 42
+
+        repository.markBroken(pair, brokenCount = 1, breakdownDate = 5_000, breakdownMileage = 55_000)
+
+        coVerify { partDao.updatePart(match { it.id == 7L && it.isBroken && it.quantity == 1 && it.price == 1_500.0 }) }
+        coVerify { partDao.insertPart(match { it.id == 0L && !it.isBroken && it.quantity == 1 && it.price == 1_500.0 }) }
+
+        val saved = slot<Breakdown>()
+        coVerify(exactly = 1) { breakdownDao.updateBreakdown(capture(saved)) }
+        assertEquals(10L, saved.captured.id)
+        assertEquals("сразу за исходной", listOf(7L, 42L, 8L), saved.captured.installedPartIds)
+        assertEquals("деньги события те же", 5_000.0, saved.captured.partsCost, 0.0)
+
+        val savedAccident = slot<Accident>()
+        coVerify { accidentDao.updateAccident(capture(savedAccident)) }
+        assertEquals(listOf(7L, 42L), savedAccident.captured.installedPartIds)
+    }
+
+    /** Удаление одной из частей стёрло бы фото у другой, если бы файлы были общими */
+    @Test
+    fun `у остатка свои копии фото`() = runTest {
+        val photo = folder.newFile("IMG_original.jpg").apply { writeText("jpeg") }
+        val inserted = slot<Part>()
+        coEvery { partDao.insertPart(capture(inserted)) } returns 42
+
+        repository.markBroken(pair.copy(photosPaths = listOf(photo.absolutePath)), 1, 5_000, 55_000)
+
+        val copy = inserted.captured.photosPaths!!.single()
+        assertNotEquals(photo.absolutePath, copy)
+        assertTrue(File(copy).name.startsWith("IMG_"))
+        assertEquals("jpeg", File(copy).readText())
+        coVerify { partDao.updatePart(match { it.photosPaths == listOf(photo.absolutePath) }) }
+    }
+
+    @Test
+    fun `сбой записи — копии фото удаляются, ошибка доходит до экрана`() = runTest {
+        val photo = folder.newFile("IMG_original.jpg").apply { writeText("jpeg") }
+        val failing = PartRepository(partDao, breakdownDao, accidentDao, object : DbTransaction {
+            override suspend fun <R> run(block: suspend () -> R): R = throw IllegalStateException("disk full")
+        })
+
+        val error = runCatching {
+            failing.markBroken(pair.copy(photosPaths = listOf(photo.absolutePath)), 1, 5_000, 55_000)
+        }.exceptionOrNull()
+
+        assertTrue(error is IllegalStateException)
+        assertEquals("остался только оригинал", listOf("IMG_original.jpg"), folder.root.list()!!.toList())
+    }
+
+    // endregion
 }

@@ -619,4 +619,43 @@ class MigrationTest {
             assertEquals(5000.0, it.getDouble(1), 0.001)
         }
     }
+
+    /**
+     * 28→29: количество штук в позиции. Старые записи — одна позиция с итоговой ценой,
+     * поэтому получают 1, а цена и стоимость не пересчитываются.
+     */
+    @Test
+    fun migrate28To29_количествоПоУмолчаниюОдинЦеныНеТронуты() {
+        helper.createDatabase(testDb, 28).apply {
+            insertCar(this, 1)
+            insertPart(this, id = 1, mileage = 90_000, price = 3_000.0, installationType = "Сервис")
+            insertConsumable(this, id = 10, linkedMaintenanceId = null)
+            execSQL("UPDATE consumables SET cost = 450.0 WHERE id = 10")
+            close()
+        }
+
+        val db = helper.runMigrationsAndValidate(testDb, 29, true, MIGRATION_28_29)
+
+        db.query("SELECT price, quantity FROM parts WHERE id = 1").use {
+            it.moveToFirst()
+            assertEquals("цена не пересчитана", 3_000.0, it.getDouble(0), 0.001)
+            assertEquals(1, it.getInt(1))
+        }
+        db.query("SELECT cost, quantity FROM consumables WHERE id = 10").use {
+            it.moveToFirst()
+            assertEquals(450.0, it.getDouble(0), 0.001)
+            assertEquals(1, it.getInt(1))
+        }
+
+        // Новая запись без явного количества тоже получает 1 — так пишет DEFAULT колонки
+        db.execSQL(
+            "INSERT INTO parts (id, carId, name, installDate, installMileage, installationType, " +
+                "price, isBroken, showInPartsList, createdAt, updatedAt) " +
+                "VALUES (2, 1, 'Шаровая', 0, 90000, 'Сервис', 1500.0, 0, 1, 0, 0)"
+        )
+        db.query("SELECT quantity FROM parts WHERE id = 2").use {
+            it.moveToFirst()
+            assertEquals(1, it.getInt(0))
+        }
+    }
 }

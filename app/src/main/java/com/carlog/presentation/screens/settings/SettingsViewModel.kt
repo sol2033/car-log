@@ -170,6 +170,14 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { appPreferences.setOilConsumptionEnabled(enabled) }
     }
 
+    // В чём показывать и вводить доливы и расход масла — только показ, база в литрах
+    val oilVolumeUnit: StateFlow<com.carlog.domain.model.OilVolumeUnit> = appPreferences.oilVolumeUnit
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), com.carlog.domain.model.OilVolumeUnit.LITERS)
+
+    fun setOilVolumeUnit(unit: com.carlog.domain.model.OilVolumeUnit) {
+        viewModelScope.launch { appPreferences.setOilVolumeUnit(unit) }
+    }
+
     // === Язык ===
 
     val language: StateFlow<String> = appPreferences.language

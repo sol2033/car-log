@@ -93,6 +93,11 @@ sealed class Screen(val route: String) {
     object Statistics : Screen("statistics/{carId}") {
         fun createRoute(carId: Long) = "statistics/$carId"
     }
+
+    // Отчёт в PDF (1.4.1)
+    object ReportExport : Screen("report_export/{carId}") {
+        fun createRoute(carId: Long) = "report_export/$carId"
+    }
     
     // Refuelings
     object Refuelings : Screen("refuelings/{carId}") {

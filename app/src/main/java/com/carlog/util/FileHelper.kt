@@ -208,6 +208,31 @@ object FileHelper {
     }
 
     /**
+     * Копия файла записи рядом с оригиналом, под новым уникальным именем с тем же префиксом
+     * (`IMG_`, `DOC_`): бэкап опирается на то, что имена не повторяются.
+     *
+     * Нужна, когда одна запись становится двумя (поломка части позиции): у каждой должны
+     * быть свои файлы, иначе удаление одной стёрло бы фото у другой.
+     * Сырой `content://` старых записей не копируется — он приложению не принадлежит
+     * и не удаляется, так что его можно разделить. null — файла нет или копия не удалась.
+     */
+    fun copyFile(path: String): String? {
+        if (path.startsWith("content://")) return path
+        return try {
+            val source = File(path)
+            if (!source.exists()) return null
+            val prefix = source.name.substringBefore('_', missingDelimiterValue = "FILE")
+            val extension = source.extension.takeIf { it.isNotEmpty() }?.let { ".$it" }.orEmpty()
+            val target = File(source.parentFile, "${prefix}_${UUID.randomUUID()}$extension")
+            source.copyTo(target)
+            target.absolutePath
+        } catch (e: Exception) {
+            DiagnosticLog.recordError(DiagnosticArea.PHOTO, "file_copy_failed", e)
+            null
+        }
+    }
+
+    /**
      * Удаляет файлы записи (фото/документы), пропуская сырые `content://` URI старых
      * записей — такие файлы приложению не принадлежат.
      */

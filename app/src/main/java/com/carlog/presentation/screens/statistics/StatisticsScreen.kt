@@ -3,6 +3,7 @@ package com.carlog.presentation.screens.statistics
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -21,6 +22,7 @@ fun StatisticsScreen(
     onNavigateBack: () -> Unit,
     onNavigateToBreakdowns: () -> Unit,
     onNavigateToConsumables: () -> Unit,
+    onNavigateToReport: () -> Unit,
     viewModel: StatisticsViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -33,6 +35,19 @@ fun StatisticsScreen(
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
+                    }
+                },
+                actions = {
+                    // Подпись, а не одна иконка: значок PDF не говорил, что за ним отчёт,
+                    // да и формат теперь не только PDF
+                    TextButton(onClick = onNavigateToReport) {
+                        Icon(
+                            Icons.Outlined.Description,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.statistics_report_button))
                     }
                 }
             )
@@ -71,7 +86,7 @@ fun StatisticsScreen(
                     onCheckedChange = { viewModel.toggleExcludeAccidents() }
                 )
                 Text(
-                    text = "Исключить ДТП из расчетов",
+                    text = stringResource(R.string.statistics_exclude_accidents),
                     style = MaterialTheme.typography.bodyMedium
                 )
             }

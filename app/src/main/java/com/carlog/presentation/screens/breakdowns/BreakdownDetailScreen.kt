@@ -26,6 +26,8 @@ import com.carlog.domain.model.EventCostSplit
 import com.carlog.presentation.components.AttachmentsRow
 import com.carlog.domain.model.Breakdown
 import com.carlog.domain.model.Consumable
+import com.carlog.domain.model.Part
+import com.carlog.presentation.components.quantityPriceText
 import com.carlog.domain.model.totalCost
 import java.text.SimpleDateFormat
 import java.util.*
@@ -84,6 +86,10 @@ fun BreakdownDetailScreen(
                 BreakdownDetailContent(
                     breakdown = state.breakdown,
                     consumables = state.consumables,
+                    parts = remember(state.parts, state.breakdown.installedPartIds) {
+                        val ids = state.breakdown.installedPartIds.orEmpty().toSet()
+                        state.parts.filter { it.id in ids }
+                    },
                     costSplit = state.costSplit,
                     modifier = Modifier
                         .fillMaxSize()
@@ -124,6 +130,7 @@ fun BreakdownDetailScreen(
 private fun BreakdownDetailContent(
     breakdown: Breakdown,
     consumables: List<Consumable>,
+    parts: List<Part>,
     costSplit: EventCostSplit,
     modifier: Modifier = Modifier
 ) {
@@ -223,11 +230,21 @@ private fun BreakdownDetailContent(
                         color = MaterialTheme.colorScheme.primary
                     )
                     
-                    Text(
-                        text = "Количество: ${breakdown.installedPartIds.size}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    // Раньше здесь было только «Количество: N» — что именно поставили и почём,
+                    // приходилось искать в модуле «Запчасти». Теперь позиции видны с количеством
+                    if (parts.isEmpty()) {
+                        Text(
+                            text = "Количество: ${breakdown.installedPartIds.size}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    parts.forEach { part ->
+                        InfoRow(
+                            label = part.name,
+                            value = quantityPriceText(part.price, part.quantity)
+                        )
+                    }
                 }
             }
         }
@@ -251,7 +268,7 @@ private fun BreakdownDetailContent(
                     consumables.forEach { consumable ->
                         InfoRow(
                             label = consumable.customName ?: consumable.category,
-                            value = "₽%.2f".format(consumable.cost ?: 0.0)
+                            value = quantityPriceText(consumable.cost ?: 0.0, consumable.quantity)
                         )
                     }
                 }

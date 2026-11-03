@@ -58,6 +58,7 @@ data class TemporaryConsumable(
     val customName: String? = null,
     val manufacturer: String?,
     val articleNumber: String?,
+    // Сумма за позицию, а не цена штуки — так её читают статистика и стоимость ТО
     val cost: Double?,
     val isInstalledAtService: Boolean,
     val serviceCost: Double?,
@@ -65,6 +66,7 @@ data class TemporaryConsumable(
     val replacementIntervalMileage: Int?,
     val replacementIntervalDays: Int?,
     val notes: String?,
+    val quantity: Int = 1,
     /** id уже сохранённой записи; null — расходник добавлен в этот заход */
     val consumableId: Long? = null
 ) {
@@ -93,6 +95,7 @@ data class TemporaryConsumable(
             replacementIntervalDays = replacementIntervalDays,
             isActive = true,
             notes = notes,
+            quantity = quantity,
             createdAt = System.currentTimeMillis(),
             updatedAt = System.currentTimeMillis()
         )
@@ -112,6 +115,7 @@ private fun Consumable.toTemporary() = TemporaryConsumable(
     replacementIntervalMileage = replacementIntervalMileage,
     replacementIntervalDays = replacementIntervalDays,
     notes = notes,
+    quantity = quantity,
     consumableId = id
 )
 
@@ -359,6 +363,7 @@ class AddBreakdownViewModel @Inject constructor(
                                 manufacturer = part.manufacturer ?: "",
                                 partNumber = part.partNumber ?: "",
                                 price = part.price,
+                                quantity = part.quantity,
                                 notes = part.notes ?: "",
                                 photosPaths = part.photosPaths ?: emptyList(),
                                 showInPartsList = part.showInPartsList,
@@ -373,7 +378,7 @@ class AddBreakdownViewModel @Inject constructor(
                         originalPhotos = breakdown.attachmentsWith(linkedParts),
                         touchedPhotos = breakdown.attachmentsWith(linkedParts),
                         originalBreakdown = breakdown,
-                        serviceCost = breakdown.serviceCost?.toString() ?: "",
+                        serviceCost = breakdown.serviceCost?.let(::moneyInputText) ?: "",
                         workItems = breakdown.workItems ?: emptyList(),
                         useGeneralServiceCost = breakdown.workItems.isNullOrEmpty(),
                         serviceName = breakdown.serviceName ?: "",
@@ -547,7 +552,9 @@ class AddBreakdownViewModel @Inject constructor(
     }
     
     fun removeTemporaryConsumable(index: Int) {
-        val updatedConsumables = _state.value.temporaryConsumables.toMutableList().apply {
+        val consumables = _state.value.temporaryConsumables
+        if (index !in consumables.indices) return
+        val updatedConsumables = consumables.toMutableList().apply {
             removeAt(index)
         }
         _state.value = _state.value.copy(
@@ -556,6 +563,11 @@ class AddBreakdownViewModel @Inject constructor(
         )
     }
     
+    /** Диалог расходника закрыли: ошибка прошлой попытки не должна висеть в форме */
+    fun clearConsumablesError() {
+        _state.value = _state.value.copy(consumablesError = null)
+    }
+
     fun addPart(part: EventPart) {
         _state.value = _state.value.copy(
             addedParts = _state.value.addedParts + part,
@@ -654,14 +666,24 @@ class AddBreakdownViewModel @Inject constructor(
         }
         if (!hasNewOil) return null
         val plan = ConsumableChainRepair.insertPlan(
-            sameCategory = consumableRepository
-                .getConsumablesByCategory(state.carId, OilConsumptionCalculator.ENGINE_OIL)
-                .firstOrNull() ?: emptyList(),
+            sameCategory = chainWithoutRemoved(state, OilConsumptionCalculator.ENGINE_OIL),
             category = OilConsumptionCalculator.ENGINE_OIL,
             installationMileage = breakdownMileage,
             installationDate = state.breakdownDate
         )
         return OilConsumptionCalculator.oilClosedBy(plan.replaced)
+    }
+
+    /**
+     * Расходники категории, среди которых встаёт новая позиция, — без тех, что убраны из этого
+     * же ТО: при сохранении они удаляются. Иначе замена масла внутри ТО (старую позицию убрали,
+     * новую добавили) спрашивала уровень у удаляемой записи, и ответ пропадал вместе с ней.
+     */
+    private suspend fun chainWithoutRemoved(state: AddBreakdownState, category: String): List<Consumable> {
+        val removed = removedConsumableIds(state)
+        return consumableRepository.getConsumablesByCategory(state.carId, category)
+            .firstOrNull().orEmpty()
+            .filterNot { it.id in removed }
     }
 
     /** Ответ об уровне старого масла: запоминаем и сохраняем ТО заново */
@@ -687,6 +709,10 @@ class AddBreakdownViewModel @Inject constructor(
 
         // Запись ещё не догрузилась — сохранять нельзя: вставка создала бы дубликат
         if (currentState.breakdownId != null && currentState.originalBreakdown == null) return
+        // Второе нажатие до того, как кнопка погасла (или пока экран закрывается после
+        // сохранения), запускало второе сохранение: у нового события id в форме так и нет,
+        // и вставлялись два события с двойным комплектом расходников и запчастей
+        if (currentState.isSaving || currentState.isSaved) return
 
         // Тип спрашиваем, только когда вывести его неоткуда: нет ни расходников,
         // ни списка запчастей. Как только появилась первая позиция, тип считается сам
@@ -733,10 +759,10 @@ class AddBreakdownViewModel @Inject constructor(
             return
         }
         
+        // Флаг ставится до запуска корутины: внутри неё он появлялся бы с задержкой диспетчера
+        _state.value = currentState.copy(isSaving = true, error = null)
         viewModelScope.launch {
             try {
-                _state.value = currentState.copy(isSaving = true, error = null)
-                
                 val currentTime = System.currentTimeMillis()
                 val breakdownMileage = currentState.breakdownMileage.toMileageOrNull() ?: 0
 
@@ -800,6 +826,7 @@ class AddBreakdownViewModel @Inject constructor(
                                 replacementIntervalMileage = tempConsumable.replacementIntervalMileage,
                                 replacementIntervalDays = tempConsumable.replacementIntervalDays,
                                 notes = tempConsumable.notes,
+                                quantity = tempConsumable.quantity,
                                 // Дата и пробег установки следуют событию — как у его запчастей
                                 installationMileage = breakdownMileage,
                                 installationDate = currentState.breakdownDate,
@@ -836,11 +863,7 @@ class AddBreakdownViewModel @Inject constructor(
                             // активной остаётся более свежая установка. Разовые позиции
                             // «Другое» цепочки не образуют — их план всегда «просто активна»
                             val plan = ConsumableChainRepair.insertPlan(
-                                sameCategory = consumableRepository
-                                    .getConsumablesByCategory(
-                                        currentState.carId,
-                                        tempConsumable.category
-                                    ).firstOrNull() ?: emptyList(),
+                                sameCategory = chainWithoutRemoved(currentState, tempConsumable.category),
                                 category = tempConsumable.category,
                                 installationMileage = breakdownMileage,
                                 installationDate = currentState.breakdownDate
@@ -882,8 +905,7 @@ class AddBreakdownViewModel @Inject constructor(
                     // категории, активна уже она — и воскрешать предшественника нельзя
                     val consumablesAfterUpsert = consumableRepository
                         .getConsumablesByCarId(currentState.carId).firstOrNull() ?: emptyList()
-                    currentState.originalConsumableIds
-                        .filterNot { linkedConsumableIds.contains(it) }
+                    removedConsumableIds(currentState)
                         .mapNotNull { id -> carConsumables.firstOrNull { it.id == id } }
                         .forEach { removed ->
                             consumableRepository.deleteConsumable(removed)
@@ -926,6 +948,7 @@ class AddBreakdownViewModel @Inject constructor(
                                     installDate = currentState.breakdownDate,
                                     installMileage = breakdownMileage,
                                     price = addedPart.price,
+                                    quantity = addedPart.quantity,
                                     installationType = partInstallationType,
                                     photosPaths = addedPart.photosPaths.ifEmpty { null },
                                     notes = addedPart.notes.ifBlank { null },
@@ -946,6 +969,7 @@ class AddBreakdownViewModel @Inject constructor(
                                 installMileage = breakdownMileage,
                                 installationType = partInstallationType,
                                 price = addedPart.price,
+                                quantity = addedPart.quantity,
                                 servicePrice = null,
                                 photosPaths = addedPart.photosPaths.ifEmpty { null },
                                 isBroken = false,
@@ -1080,6 +1104,27 @@ class AddBreakdownViewModel @Inject constructor(
 /**
  * Часть стоимости запчастей, не разложенная по позициям, — для поля «одной суммой».
  * Нулевую разницу показываем пустым полем, иначе у обычного ТО в нём висел бы ноль.
+ *
+ * Отрицательная разница — тоже пустое поле. Она бывает, когда цену расходника подняли
+ * на его собственном экране, а стоимость ТО осталась прежней: «-500.0» в поле не проходило
+ * проверку суммы, и правку события нельзя было сохранить, пока не очистишь поле руками.
+ * Пустое поле даёт тот же итог — стоимость запчастей пересчитывается по позициям.
  */
-private fun formatResidualPartsCost(residual: Double): String =
-    if (kotlin.math.abs(residual) < 0.005) "" else residual.toString()
+internal fun formatResidualPartsCost(residual: Double): String =
+    if (residual < 0.005) "" else moneyInputText(residual)
+
+/**
+ * Сумма из базы — в текст поля ввода. `Double.toString()` давал хвосты вычитания
+ * («3800.3000000000002») и экспоненту у крупных сумм («1.2E7»).
+ */
+internal fun moneyInputText(value: Double): String =
+    java.math.BigDecimal.valueOf(value)
+        .setScale(2, java.math.RoundingMode.HALF_UP)
+        .stripTrailingZeros()
+        .toPlainString()
+
+/** Сохранённые расходники события, которые убраны из формы: при сохранении они удаляются */
+private fun removedConsumableIds(state: AddBreakdownState): Set<Long> {
+    val kept = state.temporaryConsumables.mapNotNull { it.consumableId }.toSet()
+    return state.originalConsumableIds.filterNot { it in kept }.toSet()
+}

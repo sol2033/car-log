@@ -19,6 +19,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.carlog.R
+import com.carlog.domain.model.OilVolumeUnit
+import com.carlog.presentation.util.LocalOilVolumeUnit
 import com.carlog.domain.model.BreakdownFormRules
 import com.carlog.domain.model.Car
 import com.carlog.domain.model.CarFormRules
@@ -276,7 +278,9 @@ fun OilTopUpDialog(
 ) {
     var date by remember { mutableStateOf(existing?.date ?: System.currentTimeMillis()) }
     var mileage by remember { mutableStateOf((existing?.mileage ?: defaultMileage).toString()) }
-    var volume by remember { mutableStateOf(existing?.volume?.let(::formatVolume) ?: "") }
+    // Ввод — в единице из настроек (л или мл), в базу уходят литры: формулы о единице не знают
+    val unit = LocalOilVolumeUnit.current
+    var volume by remember { mutableStateOf(existing?.volume?.let(unit::inputText) ?: "") }
     var cost by remember { mutableStateOf(existing?.cost?.let(::formatVolume) ?: "") }
     var mileageError by remember { mutableStateOf<String?>(null) }
     var volumeError by remember { mutableStateOf<String?>(null) }
@@ -315,7 +319,7 @@ fun OilTopUpDialog(
                 OutlinedTextField(
                     value = volume,
                     onValueChange = { volume = it; volumeError = null },
-                    label = { Text(stringResource(R.string.oil_top_up_volume_label)) },
+                    label = { Text(stringResource(R.string.oil_top_up_volume_label, oilUnitSymbol(unit))) },
                     isError = volumeError != null,
                     supportingText = volumeError?.let { { Text(it) } },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -343,7 +347,7 @@ fun OilTopUpDialog(
                 costError = CarFormRules.volumeError(cost, required = false)
                 if (mileageError == null && volumeError == null && costError == null) {
                     saved = true
-                    onSave(date, mileage.toMileageOrNull()!!, volume.toDecimalOrNull()!!, cost.toDecimalOrNull())
+                    onSave(date, mileage.toMileageOrNull()!!, unit.parseToLiters(volume)!!, cost.toDecimalOrNull())
                 }
             }) { Text(stringResource(R.string.save)) }
         },
@@ -394,7 +398,7 @@ fun OilConsumptionCard(
             )
             DetailRow(
                 stringResource(R.string.oil_topped_up_total),
-                stringResource(R.string.oil_liters_value, formatVolume(interval.topUpLiters))
+                oilVolumeText(interval.topUpLiters)
             )
             if (interval.isCompleted) {
                 Row(
@@ -451,7 +455,7 @@ fun OilConsumptionCard(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                stringResource(R.string.oil_liters_value, formatVolume(topUp.volume)),
+                                oilVolumeText(topUp.volume),
                                 fontWeight = FontWeight.Medium
                             )
                             Text(
@@ -500,18 +504,35 @@ private fun levelDropText(interval: OilInterval): String {
     val oil = interval.oil
     return when {
         oil.oilLevelDropMl == 0 -> stringResource(R.string.oil_level_drop_none)
-        oil.oilLevelDropMl != null -> stringResource(R.string.oil_ml_value, oil.oilLevelDropMl)
+        // Падение уровня вводится в мл, а показывается в единице из настроек, как и доливы
+        oil.oilLevelDropMl != null -> oilVolumeText(oil.oilLevelDropMl / 1000.0)
         oil.oilLevelDropFraction != null -> {
             val liters = interval.levelDrop?.liters ?: 0.0
-            "${fractionLabel(oil.oilLevelDropFraction)} ≈ " + stringResource(R.string.oil_liters_value, formatVolume(liters))
+            "${fractionLabel(oil.oilLevelDropFraction)} ≈ " + oilVolumeText(liters)
         }
         else -> stringResource(R.string.oil_level_drop_not_set)
     }
 }
 
+/** Расход на 1000 км в единице из настроек: «0,25 л/1000 км» или «250 мл/1000 км» */
 @Composable
-fun formatPer1000(value: Double, approximate: Boolean): String =
-    (if (approximate) "≈ " else "") + stringResource(R.string.oil_per_1000_value, DecimalFormat("0.00").format(value))
+fun formatPer1000(litersPer1000: Double, approximate: Boolean): String {
+    val unit = LocalOilVolumeUnit.current
+    return (if (approximate) "≈ " else "") +
+        stringResource(R.string.oil_per_1000_value, unit.formatPer1000(litersPer1000), oilUnitSymbol(unit))
+}
+
+/** Объём масла (литры из базы) в единице из настроек: «0,3 л» или «300 мл» */
+@Composable
+fun oilVolumeText(liters: Double): String {
+    val unit = LocalOilVolumeUnit.current
+    return stringResource(R.string.oil_volume_value, unit.formatVolume(liters), oilUnitSymbol(unit))
+}
+
+@Composable
+fun oilUnitSymbol(unit: OilVolumeUnit = LocalOilVolumeUnit.current): String = stringResource(
+    if (unit == OilVolumeUnit.LITERS) R.string.oil_unit_l else R.string.oil_unit_ml
+)
 
 fun fractionLabel(value: Double): String = when (value) {
     0.25 -> "¼"

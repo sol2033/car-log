@@ -11,6 +11,9 @@ import com.carlog.R
 import com.carlog.domain.model.OilConsumptionSummary
 import com.carlog.domain.model.OilInterval
 import com.carlog.presentation.screens.consumables.formatPer1000
+import com.carlog.presentation.screens.consumables.oilUnitSymbol
+import com.carlog.presentation.screens.consumables.oilVolumeText
+import com.carlog.presentation.util.LocalOilVolumeUnit
 import com.carlog.presentation.screens.statistics.charts.BarChartData
 import com.carlog.presentation.screens.statistics.charts.VicoBarChart
 import java.text.DecimalFormat
@@ -53,10 +56,11 @@ fun OilConsumptionStatisticsCard(summary: OilConsumptionSummary) {
             val completed = summary.intervals.filter { it.isCompleted && it.per1000Km != null }
             if (completed.size >= 2) {
                 Spacer(Modifier.height(4.dp))
-                Text(stringResource(R.string.oil_chart_title), style = MaterialTheme.typography.titleSmall)
+                val unit = LocalOilVolumeUnit.current
+                Text(stringResource(R.string.oil_chart_title, oilUnitSymbol(unit)), style = MaterialTheme.typography.titleSmall)
                 VicoBarChart(
                     data = completed.mapIndexed { index, interval ->
-                        BarChartData(label = "${index + 1}", value = interval.per1000Km!!.toFloat())
+                        BarChartData(label = "${index + 1}", value = unit.fromLiters(interval.per1000Km!!).toFloat())
                     },
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -72,7 +76,6 @@ fun OilConsumptionStatisticsCard(summary: OilConsumptionSummary) {
 
 @Composable
 private fun IntervalRow(number: Int, interval: OilInterval) {
-    val liters = DecimalFormat("0.##")
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(
@@ -86,9 +89,9 @@ private fun IntervalRow(number: Int, interval: OilInterval) {
         val drop = interval.levelDrop
         Hint(
             "${interval.startMileage} → ${interval.endMileage} км · " +
-                stringResource(R.string.oil_interval_topped_up, liters.format(interval.topUpLiters)) +
+                stringResource(R.string.oil_interval_topped_up, oilVolumeText(interval.topUpLiters)) +
                 when {
-                    drop != null -> " · " + stringResource(R.string.oil_interval_level_drop, liters.format(drop.liters))
+                    drop != null -> " · " + stringResource(R.string.oil_interval_level_drop, oilVolumeText(drop.liters))
                     interval.isCompleted -> " · " + stringResource(R.string.oil_level_drop_not_set)
                     else -> ""
                 }

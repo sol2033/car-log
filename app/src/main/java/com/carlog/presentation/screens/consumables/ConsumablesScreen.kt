@@ -259,7 +259,7 @@ fun ConsumableCard(
                         Text(
                             text = stringResource(
                                 R.string.oil_tile_summary,
-                                java.text.DecimalFormat("0.##").format(oil.topUpLiters)
+                                oilVolumeText(oil.topUpLiters)
                             ) + (oil.per1000Km?.let { " · " + formatPer1000(it, oil.isApproximate) } ?: ""),
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.Medium,

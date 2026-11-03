@@ -2,18 +2,16 @@ package com.carlog.presentation.components
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.carlog.R
 import com.carlog.domain.model.MaintenanceType
-import com.carlog.util.toDecimalOrNull
+import com.carlog.domain.model.QuantityPriceInput
 
 /**
  * Окно добавления или редактирования запчасти внутри события (обслуживание, ДТП).
@@ -47,7 +45,9 @@ fun EventPartDialog(
     var name by remember { mutableStateOf(initial?.name ?: "") }
     var manufacturer by remember { mutableStateOf(initial?.manufacturer ?: "") }
     var partNumber by remember { mutableStateOf(initial?.partNumber ?: "") }
-    var price by remember { mutableStateOf(initial?.price?.toString() ?: "") }
+    var priceInput by remember {
+        mutableStateOf(QuantityPriceInput.fromSaved(initial?.price, initial?.quantity ?: 1))
+    }
     var notes by remember { mutableStateOf(initial?.notes ?: "") }
     var photos by remember { mutableStateOf(initial?.photosPaths ?: emptyList()) }
     var showInPartsList by remember { mutableStateOf(initial?.showInPartsList ?: true) }
@@ -58,7 +58,7 @@ fun EventPartDialog(
     var nameTouched by remember { mutableStateOf(false) }
     var priceTouched by remember { mutableStateOf(false) }
 
-    val priceValue = price.toDecimalOrNull()
+    val priceValue = priceInput.total
     val nameError = nameTouched && name.isBlank()
     val priceError = priceTouched && (priceValue == null || priceValue <= 0)
     val canConfirm = name.isNotBlank() && priceValue != null && priceValue > 0
@@ -106,16 +106,14 @@ fun EventPartDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                OutlinedTextField(
-                    value = price,
-                    onValueChange = { price = it; priceTouched = true },
-                    label = { Text(stringResource(R.string.event_part_price)) },
-                    isError = priceError,
-                    supportingText = if (priceError) {
-                        { Text(stringResource(R.string.error_required_field)) }
-                    } else null,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
+                QuantityPriceFields(
+                    value = priceInput,
+                    onValueChange = {
+                        if (it.price != priceInput.price) priceTouched = true
+                        priceInput = it
+                    },
+                    priceLabel = stringResource(R.string.event_part_price),
+                    priceError = if (priceError) stringResource(R.string.error_required_field) else null,
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -200,6 +198,7 @@ fun EventPartDialog(
                             manufacturer = manufacturer.trim(),
                             partNumber = partNumber.trim(),
                             price = priceValue ?: 0.0,
+                            quantity = priceInput.quantity,
                             notes = notes.trim(),
                             photosPaths = photos,
                             showInPartsList = showInPartsList,

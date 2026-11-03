@@ -247,6 +247,9 @@ class AddConsumableViewModel @Inject constructor(
         // Запись ещё не догрузилась — сохранять нельзя: обновлять нечего,
         // а вставка создала бы дубликат
         if (currentState.consumableId != null && currentState.originalConsumable == null) return
+        // Второе нажатие до того, как кнопка погасла (или пока экран закрывается),
+        // запускало второе сохранение — у новой записи появлялся дубликат
+        if (currentState.isSaving || currentState.isSaved) return
 
         val categoryError = if (currentState.category.isBlank()) "Обязательное поле" else null
         val mileageError = BreakdownFormRules.mileageError(currentState.installationMileage)
@@ -275,10 +278,10 @@ class AddConsumableViewModel @Inject constructor(
             return
         }
         
+        // Флаг ставится до запуска корутины: внутри неё он появлялся бы с задержкой диспетчера
+        _state.value = currentState.copy(isSaving = true, error = null)
         viewModelScope.launch {
             try {
-                _state.value = currentState.copy(isSaving = true, error = null)
-                
                 val currentTime = System.currentTimeMillis()
                 val installationMileage = currentState.installationMileage.toMileageOrNull() ?: 0
 

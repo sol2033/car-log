@@ -115,17 +115,11 @@ class PartDetailViewModel @Inject constructor(
      * раньше здесь молча подставлялись «сейчас» и текущий пробег машины, хотя в списке
      * запчастей их спрашивают у пользователя.
      */
-    fun markPartAsBroken(part: Part, breakdownDate: Long, breakdownMileage: Int) {
+    fun markPartAsBroken(part: Part, breakdownDate: Long, breakdownMileage: Int, brokenCount: Int = part.quantity) {
         viewModelScope.launch {
             try {
-                val updatedPart = part.copy(
-                    isBroken = true,
-                    breakdownDate = breakdownDate,
-                    breakdownMileage = breakdownMileage,
-                    mileageDriven = breakdownMileage - part.installMileage,
-                    updatedAt = System.currentTimeMillis()
-                )
-                partRepository.updatePart(updatedPart)
+                // Сломалась часть штук — позиция делится, см. PartRepository.markBroken
+                partRepository.markBroken(part, brokenCount, breakdownDate, breakdownMileage)
                 // Уведомляем о изменении данных
                 dataChangeNotifier.notifyDataChanged()
                 _showMarkBrokenDialog.value = false
