@@ -8,6 +8,16 @@ import org.junit.Test
 
 class LadogaContractTest {
     @Test
+    fun `diagnostic projection preserves service links and part failures`() {
+        val consumables = LadogaData.columns.getValue("consumables").split(',')
+        assertTrue("legacy reverse link", "linkedMaintenanceId" in consumables)
+        val parts = LadogaData.columns.getValue("parts").split(',')
+        assertTrue(parts.containsAll(listOf("isBroken", "breakdownDate", "breakdownMileage")))
+        val events = LadogaData.columns.getValue("breakdowns").split(',')
+        assertTrue(events.containsAll(listOf("brokenPartId", "brokenPartName")))
+    }
+
+    @Test
     fun `all projected columns exist in current Room schema`() {
         val relative = "schemas/com.carlog.data.local.CarLogDatabase/29.json"
         val file = listOf(File(relative), File("app/$relative")).first { it.isFile }

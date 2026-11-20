@@ -32,9 +32,9 @@ internal object LadogaData {
     // Только поля для диагностики: файлы, финансы, адреса, VIN сюда не входят.
     internal val columns = linkedMapOf(
         "cars" to "id,brand,model,year,currentMileage,hasGasEquipment,createdAt,updatedAt,oilDipstickVolume,oilDipstickVolumeIsGuess",
-        "breakdowns" to "id,title,description,breakdownDate,breakdownMileage,maintenanceType,installedPartIds,linkedConsumableIds,workItems,notes",
-        "parts" to "id,name,installDate,installMileage,maintenanceType,notes",
-        "consumables" to "id,category,customName,manufacturer,installationDate,installationMileage,isActive,oilLevelDropMl,oilLevelDropFraction,replacementMileage,replacementDate,notes",
+        "breakdowns" to "id,title,description,breakdownDate,breakdownMileage,maintenanceType,brokenPartId,brokenPartName,installedPartIds,linkedConsumableIds,workItems,notes",
+        "parts" to "id,name,installDate,installMileage,maintenanceType,isBroken,breakdownDate,breakdownMileage,notes",
+        "consumables" to "id,category,customName,manufacturer,installationDate,installationMileage,linkedMaintenanceId,isActive,oilLevelDropMl,oilLevelDropFraction,replacementMileage,replacementDate,notes",
         "refuelings" to "id,date,mileage,liters,fuelType,isConsumptionResetPoint,fuelDistanceKm",
         "oil_top_ups" to "id,date,mileage,volume"
     )
