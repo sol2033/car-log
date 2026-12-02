@@ -1046,10 +1046,17 @@
     <string name="report_other">Прочее</string>
     <string name="price_total_for_quantity">Сумма за %1$d шт.</string>
     <string name="ladoga_select_car">Подключить автомобиль к Ладоге</string>
-    <string name="ladoga_consent">Разрешить Ладоге читать историю этой машины: обслуживание, запчасти, заправки, доливы масла и заметки? Категории передачи серверу и нейросети выбираются в Ладоге. Доступ действует до отключения в Ладоге.</string>
+    <string name="ladoga_consent">Разрешить Ладоге читать историю этой машины: обслуживание, запчасти, заправки, доливы масла и заметки? Категории передачи серверу и нейросети выбираются в Ладоге. Доступ действует, пока вы не отключите его в Ладоге или не отзовёте в настройках Car Log.</string>
     <string name="ladoga_allow">Разрешить</string>
     <string name="ladoga_no_cars">Сначала добавьте автомобиль в Car Log.</string>
     <string name="ladoga_read_error">Не удалось прочитать историю автомобиля. Попробуйте открыть Car Log и подключить его снова.</string>
     <string name="ladoga_unknown_year">год не указан</string>
     <string name="ladoga_car_identity">Авто №%1$d · %2$d км</string>
+    <string name="settings_ladoga_section">Ладога</string>
+    <string name="settings_ladoga_subtitle">Приложение диагностики читает историю этих машин. После отзыва Ладога оставит у себя уже прочитанную копию, но новых данных не получит.</string>
+    <string name="settings_ladoga_none">Доступ не выдан ни одной машине</string>
+    <string name="settings_ladoga_revoke">Отозвать</string>
+    <string name="settings_ladoga_revoke_all">Отозвать доступ ко всем машинам</string>
+    <string name="settings_ladoga_revoke_all_subtitle">Включая доступ, выданный в прежних версиях Car Log</string>
+    <string name="settings_ladoga_revoked">Доступ Ладоги отозван</string>
 </resources>

@@ -1040,10 +1040,17 @@ The next refueling you add becomes the new starting point — average consumptio
     <string name="report_other">Other</string>
     <string name="price_total_for_quantity">Total for %1$d items</string>
     <string name="ladoga_select_car">Connect a car to Ladoga</string>
-    <string name="ladoga_consent">Allow Ladoga to read this car’s service history, parts, refuelings, oil top-ups and notes? Choose which categories may be sent to the server and AI in Ladoga. Access lasts until disconnected in Ladoga.</string>
+    <string name="ladoga_consent">Allow Ladoga to read this car’s service history, parts, refuelings, oil top-ups and notes? Choose which categories may be sent to the server and AI in Ladoga. Access lasts until you disconnect it in Ladoga or revoke it in Car Log settings.</string>
     <string name="ladoga_allow">Allow</string>
     <string name="ladoga_no_cars">Add a car to Car Log first.</string>
     <string name="ladoga_read_error">Could not read the car history. Open Car Log and try connecting again.</string>
     <string name="ladoga_unknown_year">year unknown</string>
     <string name="ladoga_car_identity">Car #%1$d · %2$d km</string>
+    <string name="settings_ladoga_section">Ladoga</string>
+    <string name="settings_ladoga_subtitle">The diagnostics app reads the history of these cars. After revoking, Ladoga keeps the copy it has already read but gets no new data.</string>
+    <string name="settings_ladoga_none">No car has been shared</string>
+    <string name="settings_ladoga_revoke">Revoke</string>
+    <string name="settings_ladoga_revoke_all">Revoke access to all cars</string>
+    <string name="settings_ladoga_revoke_all_subtitle">Including access granted in earlier Car Log versions</string>
+    <string name="settings_ladoga_revoked">Ladoga access revoked</string>
 </resources>

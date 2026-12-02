@@ -11,8 +11,8 @@ import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
-import org.json.JSONArray
-import org.json.JSONObject
+import com.google.gson.JsonArray
+import com.google.gson.JsonObject
 import java.io.FileNotFoundException
 import java.time.Instant
 import java.util.concurrent.Executors
@@ -25,42 +25,36 @@ interface LadogaDatabaseEntryPoint {
 }
 
 internal object LadogaData {
+    /**
+     * Потоки для чтения БД по запросу «Ладоги»: пул переиспользует их между запросами,
+     * а не создаёт новый Thread на каждое обновление истории. Потоки-демоны —
+     * процесс не держат.
+     */
+    val io: java.util.concurrent.ExecutorService = Executors.newCachedThreadPool { task ->
+        Thread(task, "ladoga-io").apply { isDaemon = true }
+    }
+
     fun database(context: android.content.Context): CarLogDatabase =
         EntryPointAccessors.fromApplication(context.applicationContext,
             LadogaDatabaseEntryPoint::class.java).database()
 
-    // Только поля для диагностики: файлы, финансы, адреса, VIN сюда не входят.
-    internal val columns = linkedMapOf(
-        "cars" to "id,brand,model,year,currentMileage,hasGasEquipment,createdAt,updatedAt,oilDipstickVolume,oilDipstickVolumeIsGuess",
-        "breakdowns" to "id,title,description,breakdownDate,breakdownMileage,maintenanceType,brokenPartId,brokenPartName,installedPartIds,linkedConsumableIds,workItems,notes",
-        "parts" to "id,name,installDate,installMileage,maintenanceType,isBroken,breakdownDate,breakdownMileage,notes",
-        "consumables" to "id,category,customName,manufacturer,installationDate,installationMileage,linkedMaintenanceId,isActive,oilLevelDropMl,oilLevelDropFraction,replacementMileage,replacementDate,notes",
-        "refuelings" to "id,date,mileage,liters,fuelType,isConsumptionResetPoint,fuelDistanceKm",
-        "oil_top_ups" to "id,date,mileage,volume"
-    )
-
-    internal const val selectionColumns = "id,brand,model,year,currentMileage,licensePlate,createdAt"
-
     private fun rows(db: SupportSQLiteDatabase, table: String, carId: Long?,
-        projection: String = columns.getValue(table)): JSONArray {
+        projection: String = LadogaSnapshot.columns.getValue(table)): JsonArray {
         val sql = "SELECT $projection FROM $table" +
             if (carId == null) " ORDER BY id" else if (table == "cars") " WHERE id=?" else " WHERE carId=?"
-        return JSONArray().apply {
+        return JsonArray().apply {
             db.query(sql, if (carId == null) emptyArray() else arrayOf<Any>(carId)).use { cursor ->
                 while (cursor.moveToNext()) {
-                    put(JSONObject().apply {
+                    add(JsonObject().apply {
                         for (i in 0 until cursor.columnCount) {
-                            val value: Any = when (cursor.getType(i)) {
-                                Cursor.FIELD_TYPE_NULL -> JSONObject.NULL
+                            val value: Any? = when (cursor.getType(i)) {
+                                Cursor.FIELD_TYPE_NULL -> null
                                 Cursor.FIELD_TYPE_INTEGER -> cursor.getLong(i)
                                 Cursor.FIELD_TYPE_FLOAT -> cursor.getDouble(i)
                                 else -> cursor.getString(i)
                             }
-                            if (cursor.getColumnName(i) == "workItems" && value is String) {
-                                val work = JSONArray(value)
-                                for (w in 0 until work.length()) work.getJSONObject(w).remove("cost")
-                                put(cursor.getColumnName(i), work.toString())
-                            } else put(cursor.getColumnName(i), value)
+                            val column = cursor.getColumnName(i)
+                            add(column, LadogaSnapshot.cell(column, value))
                         }
                     })
                 }
@@ -68,26 +62,22 @@ internal object LadogaData {
         }
     }
 
-    fun cars(context: android.content.Context): JSONArray =
-        rows(database(context).openHelper.readableDatabase, "cars", null, selectionColumns)
+    fun cars(context: android.content.Context): JsonArray =
+        rows(database(context).openHelper.readableDatabase, "cars", null, LadogaSnapshot.selectionColumns)
 
     fun snapshot(context: android.content.Context, id: Long, createdAt: Long): String {
         val room = database(context)
-        var output = ""
+        // Транзакция — чтобы все таблицы были из одного состояния БД. Она берёт блокировку
+        // записи (BEGIN IMMEDIATE): read-only транзакция есть только с API 35 / androidx.sqlite 2.5.
+        // Внутри — только выборки одной машины, это миллисекунды; итоговый JSON собирается после.
+        var cars = JsonArray()
+        val tables = linkedMapOf<String, JsonArray>()
         room.runInTransaction {
             val db = room.openHelper.readableDatabase
-            val cars = rows(db, "cars", id)
-            require(cars.length() == 1 && cars.getJSONObject(0).getLong("createdAt") == createdAt) {
-                "Выбранная машина удалена или заменена"
-            }
-            output = JSONObject().apply {
-                put("version", 1)
-                put("car", cars.getJSONObject(0))
-                put("read_at", Instant.now().toString())
-                for (table in columns.keys.filter { it != "cars" }) put(table, rows(db, table, id))
-            }.toString()
+            cars = rows(db, "cars", id)
+            for (table in LadogaSnapshot.columns.keys) if (table != "cars") tables[table] = rows(db, table, id)
         }
-        return output
+        return LadogaSnapshot.build(cars, createdAt, Instant.now().toString(), tables)
     }
 }
 
@@ -109,7 +99,7 @@ class LadogaProvider : ContentProvider() {
         val deadline = timeouts.schedule({
             try { pipes[1].closeWithError("Car Log read timed out") } catch (_: Exception) { }
         }, 12, TimeUnit.SECONDS)
-        Thread {
+        LadogaData.io.execute {
             try {
                 val bytes = LadogaData.snapshot(requireNotNull(context), id, createdAt).toByteArray(Charsets.UTF_8)
                 require(bytes.size <= 20 * 1024 * 1024) { "Too many records" }
@@ -119,7 +109,7 @@ class LadogaProvider : ContentProvider() {
             } finally {
                 deadline.cancel(false)
             }
-        }.start()
+        }
         return pipes[0]
     }
     override fun query(uri: Uri, projection: Array<out String>?, selection: String?,

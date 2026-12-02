@@ -2,6 +2,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- Видимость «Ладоги» (Android 11+): без неё нельзя сверить сертификат подписи
+         приложения, запросившего историю (integration/LadogaCaller.kt). -->
+    <queries>
+        <package android:name="ru.vazlab.vazlab" />
+    </queries>
+
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
@@ -80,7 +86,8 @@
         </provider>
         <activity android:name=".integration.LadogaConnectActivity"
             android:exported="true" android:excludeFromRecents="true"
-            android:theme="@style/Theme.CarLog" />
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
+            android:theme="@style/Theme.CarLog.Translucent" />
         <provider android:name=".integration.LadogaProvider"
             android:authorities="${applicationId}.ladoga"
             android:exported="false" android:grantUriPermissions="true" />

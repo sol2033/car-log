@@ -158,6 +158,9 @@ fun SettingsScreen(
                 modifier = Modifier.clickable { onNavigateToDiagnostics() }
             )
 
+            // === Ладога (раздел скрыт, если её нет и доступ не выдавался) ===
+            LadogaAccessSection()
+
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 
             // === О приложении ===

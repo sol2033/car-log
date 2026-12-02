@@ -15,6 +15,9 @@ if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(FileInputStream(keystorePropertiesFile))
 }
 
+val ladogaReleaseCert = (project.findProperty("ladoga.certSha256") as String?).orEmpty().trim()
+val ladogaDebugCert = (project.findProperty("ladoga.debugCertSha256") as String?).orEmpty().trim()
+
 android {
     namespace = "com.carlog"
     compileSdk = 34
@@ -34,6 +37,10 @@ android {
         // Приложение локализовано только на ru/en — выкидываем переводы
         // системных библиотек (appcompat/material) на остальные ~80 языков
         resourceConfigurations += listOf("ru", "en")
+
+        // Отпечатки SHA-256 сертификатов «Ладоги», которой разрешено читать историю
+        // (integration/LadogaCaller.kt). Пусто — проверка только по имени пакета.
+        buildConfigField("String", "LADOGA_CERT_SHA256", "\"$ladogaReleaseCert\"")
     }
 
     signingConfigs {
@@ -48,6 +55,12 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Отладочный Car Log принимает и локальные сборки «Ладоги» (debug-ключ),
+            // релизный — только подписанные релизным ключом CI.
+            val certs = listOf(ladogaReleaseCert, ladogaDebugCert).filter { it.isNotBlank() }
+            buildConfigField("String", "LADOGA_CERT_SHA256", "\"${certs.joinToString(",")}\"")
+        }
         release {
             signingConfig = signingConfigs.getByName("release")
             // R8: минификация кода и вырезание неиспользуемых ресурсов.
