@@ -198,6 +198,20 @@ class OilConsumptionCalculatorTest {
     }
 
     @Test
+    fun `масло, про которое ничего не записано, — расход неизвестен и среднее не занижает`() {
+        val summary = OilConsumptionCalculator.summarize(
+            listOf(oil(1, 0, replaced = 10_000), oil(2, 10_000, replaced = 20_000, dropMl = 1_000), oil(3, 20_000)),
+            emptyList(), car, 30_000
+        )
+        assertNull(summary.intervals[0].per1000Km)
+        assertNull(summary.current!!.per1000Km)
+        assertEquals(0.1, summary.overallPer1000Km!!, 0.0001)
+
+        val onlyUnknown = OilConsumptionCalculator.summarize(listOf(oil(1, 0, replaced = 10_000)), emptyList(), car, 30_000)
+        assertNull(onlyUnknown.overallPer1000Km)
+    }
+
+    @Test
     fun `средний помечается приблизительным, если в нём есть оценка по щупу`() {
         val summary = OilConsumptionCalculator.summarize(
             listOf(oil(1, 0, replaced = 10_000, dropFraction = 0.25), oil(2, 10_000, replaced = 20_000, dropMl = 100)),
@@ -242,5 +256,16 @@ class OilConsumptionCalculatorTest {
         )
         assertEquals(300, updated.oilLevelDropMl)
         assertNull(updated.oilLevelDropFraction)
+    }
+
+    /** BUG-034: деньги за такие доливы в статистике были, а самих доливов — нигде */
+    @Test
+    fun `доливы вне интервалов названы, остальные туда не попадают`() {
+        val summary = OilConsumptionCalculator.summarize(
+            listOf(oil(1, 10_000, replaced = 20_000)),
+            listOf(topUp(3, 25_000, 1.0), topUp(1, 5_000, 1.0), topUp(2, 15_000, 1.0)),
+            car, 30_000
+        )
+        assertEquals(listOf(1L, 3L), summary.unassignedTopUps.map { it.id })
     }
 }

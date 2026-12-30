@@ -1,5 +1,7 @@
 package com.carlog.presentation.screens.statistics
 
+import com.carlog.util.formatNumber
+import com.carlog.util.formatCurrency
 import com.carlog.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.*
@@ -15,7 +17,6 @@ import androidx.compose.ui.unit.dp
 import com.carlog.domain.model.GeneralStatistics
 import com.carlog.domain.model.StatisticsPeriod
 import com.carlog.presentation.screens.statistics.charts.*
-import java.text.DecimalFormat
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -68,7 +69,7 @@ fun GeneralStatisticsTab(
         }
         
         // Cost Trend Line Chart (скрываем для ALL_TIME)
-        if (statistics.costTrend.isNotEmpty() && selectedPeriod != StatisticsPeriod.ALL_TIME) {
+        if (statistics.costTrend.isNotEmpty() && StatisticsRangeText.showsTrend(selectedPeriod, specificMonth)) {
             Card(
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -118,7 +119,10 @@ fun GeneralStatisticsTab(
                 
                 MetricRow(
                     label = stringResource(R.string.stats_cost_per_km),
-                    value = formatCurrency(statistics.costPerKm) + stringResource(R.string.stats_per_km_suffix)
+                    // По одной записи расстояния ещё нет: «0,00 ₽/км» читалось как «езда бесплатна»
+                    value = if (statistics.costPerKm > 0) {
+                        formatCurrency(statistics.costPerKm) + stringResource(R.string.stats_per_km_suffix)
+                    } else "—"
                 )
                 
                 // Show mileage metrics only if appropriate
@@ -139,12 +143,17 @@ fun GeneralStatisticsTab(
                 } else {
                     MetricRow(
                         label = stringResource(R.string.stats_avg_km_per_day),
-                        value = stringResource(R.string.stats_km_value, formatNumber(statistics.averageKmPerDay))
+                        // Машина куплена сегодня — среднего ещё нет, а «0 км» читался как «не ездит»
+                        value = if (statistics.averageKmPerDay > 0) {
+                            stringResource(R.string.stats_km_value, formatNumber(statistics.averageKmPerDay))
+                        } else "—"
                     )
                     
                     MetricRow(
                         label = stringResource(R.string.stats_avg_km_per_month),
-                        value = stringResource(R.string.stats_km_value, formatNumber(statistics.averageKmPerMonth))
+                        value = if (statistics.averageKmPerMonth > 0) {
+                            stringResource(R.string.stats_km_value, formatNumber(statistics.averageKmPerMonth))
+                        } else "—"
                     )
                 }
                 
@@ -185,7 +194,7 @@ internal fun DistributionItem(
         }
         
         Text(
-            text = "${DecimalFormat("#.#").format(percentage)}%",
+            text = pieShareText(percentage / 100),
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.primary
         )
@@ -230,14 +239,6 @@ fun EmptyTabContent(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
-}
-
-fun formatCurrency(value: Double): String {
-    return DecimalFormat("#,##0.00").format(value) + " ₽"
-}
-
-fun formatNumber(value: Double): String {
-    return DecimalFormat("#,##0.#").format(value)
 }
 
 @Composable

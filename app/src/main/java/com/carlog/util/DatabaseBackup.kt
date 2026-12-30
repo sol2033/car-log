@@ -1,6 +1,12 @@
 package com.carlog.util
 
 import android.content.Context
+import com.carlog.data.backup.ArchiveMedia
+import com.carlog.data.backup.BackupLock
+import com.carlog.data.backup.MediaStaging
+import com.carlog.data.backup.PART_SUFFIX
+import com.carlog.data.backup.PendingRestore
+import com.carlog.data.backup.RestoreOutcome
 import com.carlog.data.backup.RestoreRejectedException
 import com.carlog.data.backup.RestoreRejection
 import com.carlog.data.backup.RestoreSafety
@@ -26,7 +32,8 @@ import java.util.zip.ZipOutputStream
  */
 class DatabaseBackup(
     private val context: Context,
-    private val restoreSafety: RestoreSafety
+    private val restoreSafety: RestoreSafety,
+    private val pendingRestore: PendingRestore
 ) {
 
     companion object {
@@ -43,23 +50,28 @@ class DatabaseBackup(
      * Прежний `database.close()` оставлял приложение с «оглохшими» экранами до перезапуска.
      */
     suspend fun exportToJson(outputStream: OutputStream): Result<Unit> = withContext(Dispatchers.IO) {
+        // Восстановление кончается перезапуском процесса и обрывало бы архив на полпути
+        BackupLock.exporting { writeArchive(outputStream) }
+    }
+
+    private fun writeArchive(outputStream: OutputStream): Result<Unit> {
         restoreSafety.checkpoint()
 
-        try {
+        return try {
             ZipOutputStream(outputStream).use { zos ->
                 // 1. Добавляем базу данных
                 val dbFile = context.getDatabasePath(DATABASE_NAME)
                 if (dbFile.exists()) {
                     addFileToZip(zos, dbFile, DATABASE_FILE_IN_ZIP)
                 } else {
-                    return@withContext Result.failure(Exception("Database file not found"))
+                    return Result.failure(Exception("Database file not found"))
                 }
 
                 // 2. Добавляем все фотографии
                 val photosDir = File(context.filesDir, PHOTOS_FOLDER)
                 if (photosDir.exists() && photosDir.isDirectory) {
                     photosDir.listFiles()?.forEach { photoFile ->
-                        if (photoFile.isFile) {
+                        if (photoFile.isFile && !photoFile.name.endsWith(PART_SUFFIX)) {
                             addFileToZip(zos, photoFile, "$PHOTOS_FOLDER/${photoFile.name}")
                         }
                     }
@@ -69,7 +81,7 @@ class DatabaseBackup(
                 val documentsDir = File(context.filesDir, DOCUMENTS_FOLDER)
                 if (documentsDir.exists() && documentsDir.isDirectory) {
                     documentsDir.listFiles()?.forEach { documentFile ->
-                        if (documentFile.isFile) {
+                        if (documentFile.isFile && !documentFile.name.endsWith(PART_SUFFIX)) {
                             addFileToZip(zos, documentFile, "$DOCUMENTS_FOLDER/${documentFile.name}")
                         }
                     }
@@ -97,10 +109,18 @@ class DatabaseBackup(
     /**
      * Импорт данных из ZIP архива или старого .db файла (обратная совместимость).
      *
-     * @return число восстановленных фотографий; при отказе — [RestoreRejectedException]
+     * Архив проверяется целиком до подмены базы: повреждённый отклоняется с причиной
+     * [RestoreRejection.ARCHIVE_DAMAGED], снимок с Диска без самих фото —
+     * [RestoreRejection.MEDIA_NOT_IN_ARCHIVE].
+     *
+     * @param allowDamaged пользователь согласился восстановить то, что уцелело
+     * @return что стало с вложениями; при отказе — [RestoreRejectedException]
      * с причиной, и рабочая база остаётся нетронутой
      */
-    suspend fun importFromJson(inputStream: InputStream): Result<Int> = withContext(Dispatchers.IO) {
+    suspend fun importFromJson(
+        inputStream: InputStream,
+        allowDamaged: Boolean = false
+    ): Result<RestoreOutcome> = withContext(Dispatchers.IO) {
         val tempFile = File(context.cacheDir, "import_temp_file")
         val candidate = File(context.cacheDir, "import_candidate.db")
         try {
@@ -114,7 +134,13 @@ class DatabaseBackup(
 
             // Сначала база — во временный файл и на проверку. Рабочая база пока не тронута
             if (isZipFile) {
-                if (!extractDatabaseEntry(tempFile, candidate)) {
+                val found = try {
+                    extractDatabaseEntry(tempFile, candidate)
+                } catch (e: Exception) {
+                    // Испорчена сама база — восстанавливать нечего
+                    throw if (ArchiveMedia.isDamage(e)) RestoreRejectedException(RestoreRejection.CORRUPT) else e
+                }
+                if (!found) {
                     throw RestoreRejectedException(RestoreRejection.NOT_A_DATABASE)
                 }
             } else {
@@ -122,14 +148,22 @@ class DatabaseBackup(
                 tempFile.copyTo(candidate, overwrite = true)
             }
             restoreSafety.verify(candidate)
+            if (isZipFile && !allowDamaged && !ArchiveMedia.isIntact(tempFile)) {
+                throw RestoreRejectedException(RestoreRejection.ARCHIVE_DAMAGED)
+            }
 
-            restoreSafety.saveRollbackPoint()
-            restoreSafety.replaceDatabase(candidate)
+            // Снимок, скачанный с сайта Диска: вложения в нём только перечислены. Без описи импорт
+            // терял их и сообщал об успехе
+            val listed = if (isZipFile) {
+                runCatching { ArchiveMedia.readManifest(tempFile) }.getOrNull()?.mediaEntries.orEmpty()
+            } else emptyList()
+            restoreSafety.returnMediaFor(candidate, listed)
+            val absent = ArchiveMedia.absentMedia(tempFile, listed, context.filesDir)
+            if (absent.isNotEmpty() && !allowDamaged) {
+                throw RestoreRejectedException(RestoreRejection.MEDIA_NOT_IN_ARCHIVE, missingMedia = absent.size)
+            }
 
-            // База уже подменена и закрыта: сбой на медиа не должен выглядеть как отказ
-            // импорта — экран тогда не перезапустил бы приложение
-            val photosRestored = if (isZipFile) runCatching { extractMedia(tempFile) }.getOrDefault(0) else 0
-            Result.success(photosRestored)
+            BackupLock.forRestore { install(tempFile.takeIf { isZipFile }, candidate, listed) }
         } catch (e: Exception) {
             Result.failure(e)
         } finally {
@@ -137,6 +171,34 @@ class DatabaseBackup(
             candidate.delete()
         }
     }
+
+    /**
+     * Подмена базы и вложений — под замком копий ([BackupLock]).
+     * @param archive архив с вложениями; null — старый формат, одна база
+     * @param listed вложения из описи снимка: чего из них не окажется в хранилище, то потеряно
+     */
+    private fun install(archive: File?, candidate: File, listed: List<String>): Result<RestoreOutcome> =
+        try {
+            // Вложения распаковываются до подмены базы: раньше процесс, убитый посреди
+            // распаковки, оставлял новую базу без части фото и без единого слова об этом.
+            // Сбой на медиа — не отказ импорта, а потери в его итоге
+            val staging = pendingRestore.importStaging
+            staging.deleteRecursively()
+            val prepared = if (archive != null) {
+                runCatching { ArchiveMedia.extract(archive, staging) }
+                    .getOrDefault(RestoreOutcome(archiveDamaged = true))
+            } else RestoreOutcome()
+
+            // Копия могла быть сделана в другом профиле Android — там у хранилища другой путь
+            restoreSafety.rebaseMediaPaths(candidate)
+            restoreSafety.replaceDatabase(candidate) {
+                pendingRestore.begin(staging, (MediaStaging.entriesIn(staging) + listed).distinct(), prepared)
+            }
+            Result.success(pendingRestore.finish())
+        } catch (e: Exception) {
+            pendingRestore.cancel()
+            Result.failure(e)
+        }
 
     /**
      * Запись базы в архиве: точное имя, а для архивов чужой сборки — любой `.db` в корне.
@@ -161,41 +223,6 @@ class DatabaseBackup(
         return false
     }
 
-    /** Фото и PDF из архива — уже после того, как база встала на место */
-    private fun extractMedia(zipFile: File): Int {
-        var photosRestored = 0
-        val photosDir = File(context.filesDir, PHOTOS_FOLDER)
-        val documentsDir = File(context.filesDir, DOCUMENTS_FOLDER)
-
-        ZipInputStream(FileInputStream(zipFile)).use { zis ->
-            var entry = zis.nextEntry
-            while (entry != null) {
-                val name = entry.name
-                when {
-                    entry.isDirectory -> Unit
-                    name.startsWith("$PHOTOS_FOLDER/") -> {
-                        val photoFile = File(photosDir, name.removePrefix("$PHOTOS_FOLDER/"))
-                        // Защита от zip-slip: имя из архива не должно выводить за пределы папки фото
-                        if (photoFile.canonicalPath.startsWith(photosDir.canonicalPath + File.separator)) {
-                            photoFile.parentFile?.mkdirs()
-                            FileOutputStream(photoFile).use { fos -> zis.copyTo(fos) }
-                            photosRestored++
-                        }
-                    }
-                    name.startsWith("$DOCUMENTS_FOLDER/") -> {
-                        val documentFile = File(documentsDir, name.removePrefix("$DOCUMENTS_FOLDER/"))
-                        if (documentFile.canonicalPath.startsWith(documentsDir.canonicalPath + File.separator)) {
-                            documentFile.parentFile?.mkdirs()
-                            FileOutputStream(documentFile).use { fos -> zis.copyTo(fos) }
-                        }
-                    }
-                }
-                zis.closeEntry()
-                entry = zis.nextEntry
-            }
-        }
-        return photosRestored
-    }
 
     /**
      * Генерирует имя файла для бэкапа

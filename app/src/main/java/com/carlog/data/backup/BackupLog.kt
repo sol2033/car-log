@@ -124,14 +124,29 @@ object BackupEventLog {
 
     /**
      * Сколько сбоев подряд в конце (то есть в начале списка — он отсортирован от новых).
-     * По этому счётчику решаем, показывать ли подсказку про настройки прошивки.
+     * По этому счётчику решаем, показывать ли подсказку про оптимизацию батареи, поэтому
+     * считаются только сбои, в которых она может быть виновата.
      * Повторы (RETRY) не считаем: это ещё не окончательный сбой.
      */
     fun consecutiveFailures(entries: List<BackupLogEntry>): Int =
         entries.asSequence()
             .filter { it.outcome != BackupOutcome.RETRY }
-            .takeWhile { it.outcome == BackupOutcome.FAILURE }
+            // Ручную копию делают с открытым приложением: о работе в фоне её сбой не говорит
+            .filterNot { it.outcome == BackupOutcome.FAILURE && it.trigger == BackupTrigger.MANUAL }
+            .takeWhile { it.outcome == BackupOutcome.FAILURE && it.errorType in BACKGROUND_ERRORS }
             .count()
+
+    /** Чем заканчивается заморозка в фоне. Полный Диск или истёкший вход батарея не вылечит */
+    private val BACKGROUND_ERRORS = setOf(BackupErrorType.NO_NETWORK, BackupErrorType.TIMEOUT)
+
+    /**
+     * Почему не удалась последняя ручная копия; null — удалась, или после неё была другая.
+     * @param since сбои до этого момента не считаются: после нового входа они уже не о том
+     */
+    fun manualFailure(entries: List<BackupLogEntry>, since: Long): BackupErrorType? =
+        entries.firstOrNull { it.outcome != BackupOutcome.RETRY }
+            ?.takeIf { it.outcome == BackupOutcome.FAILURE && it.trigger == BackupTrigger.MANUAL && it.timestamp >= since }
+            ?.let { it.errorType ?: BackupErrorType.UNKNOWN }
 }
 
 /**

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Что не уходит в копию Google и на новый телефон: токен Яндекса (backup_prefs) и состояние,
+     которое имеет смысл только на этом телефоне. Сами записи и фото копируются. -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="backup_prefs.xml" />
+    <exclude domain="sharedpref" path="ladoga_access.xml" />
+    <exclude domain="sharedpref" path="date_reminders.xml" />
+    <exclude domain="file" path="diagnostics" />
+    <exclude domain="file" path="restore_rollback" />
+    <exclude domain="file" path="restore_rollback_new" />
+    <exclude domain="file" path="restore_import" />
+    <exclude domain="file" path="restore_cloud" />
+    <exclude domain="file" path="restore_pending.txt" />
+</full-backup-content>

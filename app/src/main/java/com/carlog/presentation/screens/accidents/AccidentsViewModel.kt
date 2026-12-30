@@ -13,11 +13,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import com.carlog.R
+import com.carlog.presentation.components.ActionErrors
+import com.carlog.util.UiText
+import com.carlog.util.toUiText
 
 data class AccidentsUiState(
     val accidents: List<Accident> = emptyList(),
     val isLoading: Boolean = true,
-    val error: String? = null
+    val error: UiText? = null
 )
 
 @HiltViewModel
@@ -30,6 +34,9 @@ class AccidentsViewModel @Inject constructor(
     
     private val carId: Long = savedStateHandle.get<Long>("carId") ?: 0L
     
+    /** Сбой удаления показывается сообщением, список остаётся на месте */
+    val actionErrors = ActionErrors()
+
     private val _uiState = MutableStateFlow(AccidentsUiState())
     val uiState: StateFlow<AccidentsUiState> = _uiState.asStateFlow()
     
@@ -49,25 +56,22 @@ class AccidentsViewModel @Inject constructor(
             } catch (e: Exception) {
                 _uiState.value = AccidentsUiState(
                     isLoading = false,
-                    error = e.message ?: "Неизвестная ошибка"
+                    error = e.toUiText(R.string.error_loading)
                 )
             }
         }
     }
     
-    fun deleteAccident(accident: Accident) {
-        viewModelScope.launch {
-            try {
-                accidentRepository.deleteAccident(accident)
-                // Обновляем пробег автомобиля до максимального
-                carRepository.updateCarMileageAfterDelete(accident.carId, accident.mileage)
-                // Уведомляем об изменении данных для авто-бэкапа
-                dataChangeNotifier.notifyDataChanged()
-            } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(
-                    error = e.message ?: "Ошибка при удалении"
-                )
-            }
+    /** Какие запчасти можно удалить вместе с ДТП */
+    suspend fun deletePlan(accident: Accident) = accidentRepository.deletePlan(accident)
+
+    fun deleteAccident(accident: Accident, deleteParts: Boolean = false) {
+        actionErrors.launch(viewModelScope, R.string.error_deleting) {
+            val removedMileage = accidentRepository.deleteAccident(accident, deleteParts)
+            // Обновляем пробег автомобиля до максимального
+            carRepository.updateCarMileageAfterDelete(accident.carId, removedMileage)
+            // Уведомляем об изменении данных для авто-бэкапа
+            dataChangeNotifier.notifyDataChanged()
         }
     }
 }

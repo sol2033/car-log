@@ -1,5 +1,10 @@
 package com.carlog.presentation.screens.breakdowns
 
+import com.carlog.presentation.components.rememberExitGuard
+import com.carlog.util.toDecimalInput
+import com.carlog.presentation.components.storedLabel
+import com.carlog.presentation.components.QuantityPriceInputSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import com.carlog.util.PickerDates
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -21,15 +26,28 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.carlog.R
+import com.carlog.presentation.components.EntryDialogProperties
+import com.carlog.presentation.components.ErrorText
+import com.carlog.presentation.components.rememberTapSource
+import com.carlog.util.moneyLabel
+import com.carlog.util.formatCurrency
+import com.carlog.presentation.components.FormError
 import com.carlog.presentation.components.quantityPriceText
 import com.carlog.presentation.components.QuantityPriceFields
 import com.carlog.domain.model.QuantityPriceInput
+import com.carlog.domain.model.CarFormRules
+import com.carlog.util.moneyInputError
 import com.carlog.domain.model.ConsumableCategories
 import com.carlog.domain.model.ConsumableFormRules
 import com.carlog.domain.model.MaintenanceType
 import com.carlog.domain.model.WorkItem
 import com.carlog.domain.model.totalCost
 import com.carlog.presentation.components.AttachmentsPicker
+import com.carlog.presentation.components.AdditiveFields
+import com.carlog.presentation.components.IntervalFields
+import com.carlog.domain.model.AdditiveInput
+import com.carlog.domain.model.OilAdditive
+import com.carlog.presentation.components.PartTypeSelector
 import com.carlog.presentation.components.maintenanceTypeColor
 import com.carlog.presentation.components.ConfirmDeleteDialog
 import com.carlog.presentation.components.EventPartDialog
@@ -39,6 +57,8 @@ import com.carlog.util.toDecimalOrNull
 import java.text.SimpleDateFormat
 import java.util.*
 import com.carlog.presentation.components.MoneyVisualTransformation
+import com.carlog.util.UiText
+import com.carlog.presentation.components.text
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -51,15 +71,15 @@ fun AddBreakdownScreen(
     val availableCategories by viewModel.availableCategories.collectAsState()
     val consumableDefaults by viewModel.consumableDefaults.collectAsState()
     // Окно расходника: null — закрыто, -1 — добавление нового, иначе индекс редактируемого
-    var editedConsumableIndex by remember { mutableStateOf<Int?>(null) }
+    var editedConsumableIndex by rememberSaveable { mutableStateOf<Int?>(null) }
     // Окно запчасти: null — закрыто, -1 — добавление новой, иначе индекс редактируемой
-    var editedPartIndex by remember { mutableStateOf<Int?>(null) }
-    var editedWorkIndex by remember { mutableStateOf<Int?>(null) }
+    var editedPartIndex by rememberSaveable { mutableStateOf<Int?>(null) }
+    var editedWorkIndex by rememberSaveable { mutableStateOf<Int?>(null) }
     // Подтверждение удаления позиции: корзинка стоит вплотную к карточке, и промах по ней
     // стирал введённые данные без единого вопроса
-    var partToRemove by remember { mutableStateOf<Int?>(null) }
-    var consumableToRemove by remember { mutableStateOf<Int?>(null) }
-    var workItemToRemove by remember { mutableStateOf<Int?>(null) }
+    var partToRemove by rememberSaveable { mutableStateOf<Int?>(null) }
+    var consumableToRemove by rememberSaveable { mutableStateOf<Int?>(null) }
+    var workItemToRemove by rememberSaveable { mutableStateOf<Int?>(null) }
     
     // Новое масло закрывает старое — тот же вопрос об уровне, что и при замене с экрана масла
     state.oilLevelQuestion?.let { question ->
@@ -73,13 +93,24 @@ fun AddBreakdownScreen(
         )
     }
 
+    state.removedLaterQuestion?.let { question ->
+        com.carlog.presentation.screens.consumables.RemovedLaterDialog(
+            question = question,
+            onDismiss = viewModel::dismissRemovedLaterQuestion,
+            onAnswer = viewModel::answerRemovedLater
+        )
+    }
+
     LaunchedEffect(state.isSaved) {
         if (state.isSaved) {
             onNavigateBack()
         }
     }
     
+    val exit = rememberExitGuard(viewModel.edits, onNavigateBack)
+
     Scaffold(
+        modifier = exit.modifier,
         topBar = {
             TopAppBar(
                 title = {
@@ -89,7 +120,7 @@ fun AddBreakdownScreen(
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
+                    IconButton(onClick = exit.leave) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
                     }
                 },
@@ -125,7 +156,7 @@ fun AddBreakdownScreen(
                 // Динамические заголовки в зависимости от типа обслуживания
                 // Подписи нейтральные: событие может быть сразу ТО, ремонтом и тюнингом,
                 // и «Название поломки» на комплексном заезде в сервис читалось бы странно
-                val infoLabel = "Информация о событии *"
+                val infoLabel = stringResource(R.string.event_info_required)
                 val titleLabel = stringResource(R.string.event_form_title)
                 val dateLabel = stringResource(R.string.event_form_date)
                 val mileageLabel = stringResource(R.string.event_form_mileage)
@@ -171,7 +202,9 @@ fun AddBreakdownScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         MaintenanceType.values().forEach { type ->
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { viewModel.updateMaintenanceType(type) },
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 RadioButton(
@@ -188,20 +221,14 @@ fun AddBreakdownScreen(
                     }
                 }
 
-                state.maintenanceTypeError?.let { error ->
-                    Text(
-                        text = error,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
+                state.maintenanceTypeError?.let { ErrorText(it) }
                 
                 OutlinedTextField(
                     value = state.title,
                     onValueChange = viewModel::updateTitle,
                     label = { Text(titleLabel) },
                     isError = state.titleError != null,
-                    supportingText = state.titleError?.let { { Text(it) } },
+                    supportingText = state.titleError?.let { { ErrorText(it) } },
                     modifier = Modifier.fillMaxWidth()
                 )
                 
@@ -211,7 +238,7 @@ fun AddBreakdownScreen(
                     label = { Text(stringResource(R.string.breakdown_description)) },
                     minLines = 3,
                     isError = state.descriptionError != null,
-                    supportingText = state.descriptionError?.let { { Text(it) } },
+                    supportingText = state.descriptionError?.let { { ErrorText(it) } },
                     modifier = Modifier.fillMaxWidth()
                 )
                 
@@ -222,6 +249,7 @@ fun AddBreakdownScreen(
                     onValueChange = {},
                     label = { Text(dateLabel) },
                     readOnly = true,
+                    interactionSource = rememberTapSource { showDatePicker = true },
                     trailingIcon = {
                         IconButton(onClick = { showDatePicker = true }) {
                             Icon(Icons.Default.DateRange, stringResource(R.string.select_date))
@@ -264,7 +292,7 @@ fun AddBreakdownScreen(
                     label = { Text(mileageLabel) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     isError = state.breakdownMileageError != null,
-                    supportingText = state.breakdownMileageError?.let { { Text(it) } },
+                    supportingText = state.breakdownMileageError?.let { { ErrorText(it) } },
                     modifier = Modifier.fillMaxWidth()
                 )
                 
@@ -280,7 +308,9 @@ fun AddBreakdownScreen(
                 
                 // Переключатель типа ввода запчастей
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { viewModel.toggleUseGeneralPartsCost(true) },
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     RadioButton(
@@ -294,7 +324,9 @@ fun AddBreakdownScreen(
                 }
                 
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { viewModel.toggleUseGeneralPartsCost(false) },
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     RadioButton(
@@ -311,13 +343,14 @@ fun AddBreakdownScreen(
                 OutlinedTextField(
                     value = state.partsCost,
                     onValueChange = viewModel::updatePartsCost,
-                    label = { Text(stringResource(R.string.parts_cost)) },
+                    label = { Text(moneyLabel(R.string.parts_cost)) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     visualTransformation = MoneyVisualTransformation,
                     isError = state.partsCostError != null,
-                    supportingText = state.partsCostError?.let { { Text(it) } },
+                    supportingText = state.partsCostError?.let { { ErrorText(it) } },
                     modifier = Modifier.fillMaxWidth()
                 )
+                state.generalPartsType?.let { PartTypeSelector(it, viewModel::updateMaintenanceType) }
             } else {
                 // Кнопка открывает то же окно, что и создание отдельной запчасти:
                 // раньше здесь была строка из двух полей, и производителя с артикулом
@@ -339,7 +372,7 @@ fun AddBreakdownScreen(
 
                 if (state.partsCostError != null) {
                     Text(
-                        text = state.partsCostError!!,
+                        text = state.partsCostError!!.text(),
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(start = 16.dp)
@@ -404,6 +437,33 @@ fun AddBreakdownScreen(
                         }
                     }
                 }
+
+                // Сумма за запчасти, которых в списке уже нет: видна, чтобы её можно было убрать
+                if (state.unlistedPartsCost > 0) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.unlisted_parts_cost),
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Text(
+                                text = formatCurrency(state.unlistedPartsCost),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        IconButton(onClick = viewModel::removeUnlistedPartsCost) {
+                            Icon(
+                                Icons.Default.Delete,
+                                stringResource(R.string.unlisted_parts_cost_remove),
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
             }
                 
                 // Расходники: они и делают событие плановым обслуживанием. Секция доступна
@@ -428,7 +488,7 @@ fun AddBreakdownScreen(
                 
                 if (state.consumablesError != null) {
                     Text(
-                        text = state.consumablesError!!,
+                        text = state.consumablesError!!.text(),
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(start = 16.dp, top = 4.dp)
@@ -453,7 +513,7 @@ fun AddBreakdownScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     // У разовой позиции «Другое» имя задаёт пользователь
-                                    text = consumable.customName ?: consumable.category,
+                                    text = consumable.customName ?: storedLabel(consumable.category),
                                     style = MaterialTheme.typography.bodyLarge,
                                     fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
                                 )
@@ -485,7 +545,7 @@ fun AddBreakdownScreen(
                     }
                 }
                 
-                // Показываем рассчитанную стоимость запчастей
+                // Сумма расходников; запчасти с ней — в итоге ниже
                 if (state.temporaryConsumables.isNotEmpty()) {
                     Card(
                         colors = CardDefaults.cardColors(
@@ -508,7 +568,7 @@ fun AddBreakdownScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "₽%.2f".format(state.consumablesCost),
+                                text = formatCurrency(state.consumablesCost),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.primary
                             )
@@ -518,7 +578,9 @@ fun AddBreakdownScreen(
                 
                 // Галочка "В сервисе"
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { viewModel.toggleServiceMaintenance(!state.isServiceMaintenance) },
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Checkbox(
@@ -536,16 +598,18 @@ fun AddBreakdownScreen(
                     if (state.isWarrantyRepair) {
                         // Гарантийный ремонт: работ к оплате нет, расписывать нечего
                         OutlinedTextField(
-                            value = "ремонт по гарантии",
+                            value = stringResource(R.string.warranty_repair_value),
                             onValueChange = {},
-                            label = { Text(stringResource(R.string.service_cost_label)) },
+                            label = { Text(moneyLabel(R.string.service_cost_label)) },
                             readOnly = true,
                             enabled = false,
                             modifier = Modifier.fillMaxWidth()
                         )
                     } else {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { viewModel.toggleUseGeneralServiceCost(true) },
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             RadioButton(
@@ -559,7 +623,9 @@ fun AddBreakdownScreen(
                         }
 
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { viewModel.toggleUseGeneralServiceCost(false) },
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             RadioButton(
@@ -576,11 +642,11 @@ fun AddBreakdownScreen(
                             OutlinedTextField(
                                 value = state.serviceCost,
                                 onValueChange = viewModel::updateServiceCost,
-                                label = { Text(stringResource(R.string.service_cost_label)) },
+                                label = { Text(moneyLabel(R.string.service_cost_label)) },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 visualTransformation = MoneyVisualTransformation,
                                 isError = state.serviceCostError != null,
-                                supportingText = state.serviceCostError?.let { { Text(it) } },
+                                supportingText = state.serviceCostError?.let { { ErrorText(it) } },
                                 modifier = Modifier.fillMaxWidth()
                             )
                         } else {
@@ -592,6 +658,8 @@ fun AddBreakdownScreen(
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(stringResource(R.string.work_item_add_title))
                             }
+
+                            state.serviceCostError?.let { ErrorText(it) }
 
                             Text(
                                 text = stringResource(R.string.work_item_hint),
@@ -622,7 +690,7 @@ fun AddBreakdownScreen(
                                             }
                                         }
                                         Text(
-                                            text = "₽%.2f".format(work.cost),
+                                            text = formatCurrency(work.cost),
                                             style = MaterialTheme.typography.bodyMedium
                                         )
                                         IconButton(onClick = { workItemToRemove = index }) {
@@ -646,7 +714,7 @@ fun AddBreakdownScreen(
                                         style = MaterialTheme.typography.titleSmall
                                     )
                                     Text(
-                                        text = "₽%.2f".format(state.workItems.totalCost()),
+                                        text = formatCurrency(state.workItems.totalCost()),
                                         style = MaterialTheme.typography.titleSmall
                                     )
                                 }
@@ -655,10 +723,13 @@ fun AddBreakdownScreen(
                     }
                 }
                 
-                // Галочка гарантийного ремонта - только для REPAIR
-                if (state.maintenanceType == MaintenanceType.REPAIR) {
+                // Галочка гарантийного ремонта — для ремонта, в том числе по типу запчастей. Уже поставленную показываем всегда:
+                // сменили тип события — и снять её, чтобы ввести стоимость работ, было нечем
+                if (MaintenanceType.REPAIR in state.eventTypes || state.isWarrantyRepair) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { viewModel.toggleWarrantyRepair(!state.isWarrantyRepair) },
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Checkbox(
@@ -733,7 +804,7 @@ fun AddBreakdownScreen(
                                     style = MaterialTheme.typography.bodyMedium
                                 )
                                 Text(
-                                    text = "₽%.2f".format(partsCostValue),
+                                    text = formatCurrency(partsCostValue),
                                     style = MaterialTheme.typography.bodyMedium
                                 )
                             }
@@ -747,7 +818,7 @@ fun AddBreakdownScreen(
                                         style = MaterialTheme.typography.bodyMedium
                                     )
                                     Text(
-                                        text = "₽%.2f".format(serviceCostValue),
+                                        text = formatCurrency(serviceCostValue),
                                         style = MaterialTheme.typography.bodyMedium
                                     )
                                 }
@@ -762,7 +833,7 @@ fun AddBreakdownScreen(
                                     style = MaterialTheme.typography.titleMedium
                                 )
                                 Text(
-                                    text = "₽%.2f".format(totalCost),
+                                    text = formatCurrency(totalCost),
                                     style = MaterialTheme.typography.titleMedium,
                                     color = MaterialTheme.colorScheme.error
                                 )
@@ -791,13 +862,7 @@ fun AddBreakdownScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
                 
-                if (state.error != null) {
-                    Text(
-                        text = state.error!!,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
+                FormError(state.error)
 
                 // Подсказка у самой кнопки: поле с ошибкой обычно выше края экрана,
                 // и нажатие выглядело как «ничего не происходит»
@@ -850,7 +915,7 @@ fun AddBreakdownScreen(
             title = stringResource(R.string.delete_event_consumable_title),
             text = stringResource(
                 R.string.delete_event_consumable_message,
-                consumable?.customName ?: consumable?.category.orEmpty()
+                consumable?.customName ?: storedLabel(consumable?.category.orEmpty())
             ),
             onConfirm = { viewModel.removeTemporaryConsumable(index) },
             onDismiss = { consumableToRemove = null }
@@ -907,7 +972,9 @@ fun AddBreakdownScreen(
                 editedConsumableIndex = null
                 viewModel.clearConsumablesError()
             },
-            onConfirm = { consumable ->
+            onConfirm = onConfirm@{ consumable ->
+                // Второе касание, пока окно закрывается
+                if (editedConsumableIndex == null) return@onConfirm
                 val success = if (index >= 0) {
                     viewModel.updateTemporaryConsumable(index, consumable)
                 } else {
@@ -922,35 +989,44 @@ fun AddBreakdownScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ConsumableDialog(
+internal fun ConsumableDialog(
     initial: TemporaryConsumable?,
     availableCategories: List<String>,
     defaults: ConsumableDefaults?,
     onCategorySelected: (String) -> Unit,
     onDismiss: () -> Unit,
     onConfirm: (TemporaryConsumable) -> Unit,
-    errorMessage: String?
+    errorMessage: UiText?
 ) {
-    var category by remember { mutableStateOf(initial?.category ?: "") }
-    var categoryExpanded by remember { mutableStateOf(false) }
-    var customName by remember { mutableStateOf(initial?.customName ?: "") }
-    var manufacturer by remember { mutableStateOf(initial?.manufacturer ?: "") }
-    var articleNumber by remember { mutableStateOf(initial?.articleNumber ?: "") }
-    var costInput by remember {
-        mutableStateOf(QuantityPriceInput.fromSaved(initial?.cost, initial?.quantity ?: 1))
+    var category by rememberSaveable { mutableStateOf(initial?.category ?: "") }
+    var categoryExpanded by rememberSaveable { mutableStateOf(false) }
+    var customName by rememberSaveable { mutableStateOf(initial?.customName ?: "") }
+    var manufacturer by rememberSaveable { mutableStateOf(initial?.manufacturer ?: "") }
+    var articleNumber by rememberSaveable { mutableStateOf(initial?.articleNumber ?: "") }
+    var costInput by rememberSaveable(stateSaver = QuantityPriceInputSaver) {
+        mutableStateOf(
+            QuantityPriceInput.fromSaved(
+                OilAdditive.oilCost(initial?.cost, initial?.additiveCost),
+                // У жидкости штук нет, даже если запись их хранит: сумма — за всё
+                initial?.quantity?.takeIf { ConsumableFormRules.supportsQuantity(initial.category) } ?: 1
+            )
+        )
     }
-    var volume by remember { mutableStateOf(initial?.volume?.toString() ?: "") }
-    var replacementIntervalMileage by remember {
+    var volume by rememberSaveable { mutableStateOf(initial?.volume?.toDecimalInput() ?: "") }
+    var replacementIntervalMileage by rememberSaveable {
         mutableStateOf(initial?.replacementIntervalMileage?.toString() ?: "")
     }
-    var replacementIntervalDays by remember {
+    var replacementIntervalDays by rememberSaveable {
         mutableStateOf(initial?.replacementIntervalDays?.toString() ?: "")
     }
-    var notes by remember { mutableStateOf(initial?.notes ?: "") }
+    var additiveInput by rememberSaveable {
+        mutableStateOf(AdditiveInput.fromSaved(initial?.additiveName, initial?.additiveCost))
+    }
+    var notes by rememberSaveable { mutableStateOf(initial?.notes ?: "") }
     // Категория, выбранная в этом окне. Подстановка — только для неё: раньше окно правки
     // ещё не сохранённого расходника затирало его объём и интервалы подстановкой, если его
     // категорию выбирали последней, а повторно выбранная категория ничего не подставляла
-    var pickedCategory by remember { mutableStateOf<String?>(null) }
+    var pickedCategory by rememberSaveable { mutableStateOf<String?>(null) }
 
     // У сохранённого расходника категория не меняется: на совпадении категории, даты и
     // пробега держится цепочка замен (кого он заменил), и смена задним числом её порвала бы
@@ -965,7 +1041,9 @@ private fun ConsumableDialog(
         if (categoryLocked) return@LaunchedEffect
         replacementIntervalMileage = prefill.intervalMileage?.toString() ?: ""
         replacementIntervalDays = prefill.intervalDays?.toString() ?: ""
-        volume = prefill.volume?.toString() ?: ""
+        volume = prefill.volume?.toDecimalInput() ?: ""
+        // Подставлено один раз: после поворота экрана подстановка затёрла бы исправленное
+        pickedCategory = null
     }
 
     val needsCustomName = ConsumableFormRules.requiresCustomName(category)
@@ -975,7 +1053,8 @@ private fun ConsumableDialog(
     // У жидкости количество не спрашивается, и введённое раньше (до смены категории)
     // не должно умножать её стоимость
     val effectiveCost = if (hasQuantity) costInput else costInput.withQuantity(1)
-    val canConfirm = ConsumableFormRules.canAdd(
+    val additive = if (OilAdditive.supports(category)) additiveInput else AdditiveInput()
+    val canConfirm = additive.error == null && ConsumableFormRules.canAdd(
         category = category,
         customName = customName,
         cost = effectiveCost.total?.toString() ?: "",
@@ -986,6 +1065,7 @@ private fun ConsumableDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = EntryDialogProperties,
         title = {
             Text(
                 stringResource(
@@ -1008,7 +1088,7 @@ private fun ConsumableDialog(
                         )
                     ) {
                         Text(
-                            text = errorMessage,
+                            text = errorMessage.text(),
                             modifier = Modifier.padding(12.dp),
                             color = MaterialTheme.colorScheme.onErrorContainer
                         )
@@ -1021,7 +1101,7 @@ private fun ConsumableDialog(
                     onExpandedChange = { if (!categoryLocked) categoryExpanded = !categoryExpanded }
                 ) {
                     OutlinedTextField(
-                        value = category,
+                        value = storedLabel(category),
                         onValueChange = {},
                         readOnly = true,
                         enabled = !categoryLocked,
@@ -1047,7 +1127,7 @@ private fun ConsumableDialog(
                         // «Другое» идёт последним: это не категория, а разовая позиция
                         (availableCategories + ConsumableCategories.OTHER).forEach { cat ->
                             DropdownMenuItem(
-                                text = { Text(cat) },
+                                text = { Text(storedLabel(cat)) },
                                 onClick = {
                                     category = cat
                                     pickedCategory = cat
@@ -1095,9 +1175,7 @@ private fun ConsumableDialog(
                         value = costInput,
                         onValueChange = { costInput = it },
                         priceLabel = stringResource(R.string.to_consumable_cost),
-                        priceError = if (costInput.price.isNotBlank() && costInput.total == null) {
-                            stringResource(R.string.error_invalid_number)
-                        } else null,
+                        priceError = moneyInputError(costInput.price)?.text(),
                         modifier = Modifier.fillMaxWidth()
                     )
                 } else {
@@ -1108,8 +1186,13 @@ private fun ConsumableDialog(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         visualTransformation = MoneyVisualTransformation,
                         modifier = Modifier.fillMaxWidth(),
-                        isError = costInput.price.isNotBlank() && effectiveCost.total == null
+                        isError = moneyInputError(costInput.price) != null,
+                        supportingText = moneyInputError(costInput.price)?.let { { Text(it.text()) } }
                     )
+                }
+
+                if (OilAdditive.supports(category)) {
+                    AdditiveFields(additiveInput, { additiveInput = it })
                 }
 
                 // Объём — только у жидкостей: у фильтра или колодок литров не бывает
@@ -1120,32 +1203,19 @@ private fun ConsumableDialog(
                         label = { Text(stringResource(R.string.to_consumable_volume)) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.fillMaxWidth(),
-                        isError = volume.isNotBlank() && volume.toDecimalOrNull() == null
+                        isError = CarFormRules.volumeError(volume, required = false) != null,
+                        supportingText = CarFormRules.volumeError(volume, required = false)?.let { { Text(it.text()) } }
                     )
                 }
 
                 // У разовой позиции «Другое» замен по расписанию не бывает
                 if (hasReminders) {
-                    OutlinedTextField(
-                        value = replacementIntervalMileage,
-                        onValueChange = { replacementIntervalMileage = it },
-                        label = { Text(stringResource(R.string.to_consumable_interval_mileage)) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    OutlinedTextField(
-                        value = replacementIntervalDays,
-                        onValueChange = { replacementIntervalDays = it },
-                        label = { Text(stringResource(R.string.to_consumable_interval_days)) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    Text(
-                        text = stringResource(R.string.to_consumable_interval_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    IntervalFields(
+                        category = category,
+                        mileage = replacementIntervalMileage,
+                        days = replacementIntervalDays,
+                        onMileageChange = { replacementIntervalMileage = it },
+                        onDaysChange = { replacementIntervalDays = it }
                     )
                 }
 
@@ -1165,10 +1235,13 @@ private fun ConsumableDialog(
                         onConfirm(
                             TemporaryConsumable(
                                 category = category,
-                                customName = customName.trim().ifBlank { null },
+                                // Имя есть только у «Другого»: выбрали обычную категорию — набранное не нужно
+                                customName = if (needsCustomName) customName.trim().ifBlank { null } else null,
                                 manufacturer = manufacturer.ifBlank { null },
                                 articleNumber = articleNumber.ifBlank { null },
-                                cost = effectiveCost.total,
+                                cost = OilAdditive.total(effectiveCost.total, additive.savedCost),
+                                additiveName = additive.savedName,
+                                additiveCost = additive.savedCost,
                                 quantity = effectiveCost.quantity,
                                 // Работы сервиса у ТО общие, своих у позиции нет — иначе
                                 // их стоимость задвоилась бы со стоимостью работ события

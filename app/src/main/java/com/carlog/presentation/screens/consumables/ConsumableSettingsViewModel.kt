@@ -1,9 +1,15 @@
 package com.carlog.presentation.screens.consumables
 
+import com.carlog.util.FormEdits
+import com.carlog.util.launchToEnd
+import com.carlog.util.keepDraft
+import com.carlog.util.restoredDraft
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.carlog.data.preferences.ConsumablePreferences
+import com.carlog.data.repository.CarRepository
+import com.carlog.data.repository.ConsumableRepository
 import com.carlog.domain.model.ConsumableCategories
 import com.carlog.domain.model.ConsumableSettingsRules
 import com.carlog.domain.model.ConsumableSettingsRules.Parsed
@@ -11,6 +17,9 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import com.carlog.R
+import com.carlog.util.UiText
+import com.carlog.util.toUiText
 
 /**
  * Поля интервалов и объёмов хранят **набранный текст**, а не числа: разбор — только при
@@ -19,17 +28,27 @@ import javax.inject.Inject
  */
 data class ConsumableSettingsState(
     val selectedCategories: Set<String> = emptySet(),
+    val standardCategories: List<String> = ConsumableCategories.STANDARD_CATEGORIES,
+    val additionalCategories: List<String> = ConsumableCategories.ADDITIONAL_CATEGORIES,
     val categoryIntervals: Map<String, Pair<String, String>> = emptyMap(), // Pair(км, дни) — текст полей
     val categoryVolumes: Map<String, String> = emptyMap(),                // текст полей
+    val recordedCategories: Set<String> = emptySet(),
     val isLoading: Boolean = false,
     val isSaving: Boolean = false,
     val isSaved: Boolean = false,
-    val error: String? = null
-)
+    val error: UiText? = null
+) : java.io.Serializable {
+    /** У каких категорий настраиваются интервалы: ещё и у тех, что убраны из выбора, но с записями */
+    val visibleCategories: List<String>
+        get() = (standardCategories + additionalCategories.filter { it in selectedCategories } +
+            selectedCategories.filter { it in recordedCategories }).distinct()
+}
 
 @HiltViewModel
 class ConsumableSettingsViewModel @Inject constructor(
     private val preferences: ConsumablePreferences,
+    private val carRepository: CarRepository,
+    private val consumableRepository: ConsumableRepository,
     savedStateHandle: SavedStateHandle
 ) : ViewModel() {
 
@@ -41,8 +60,15 @@ class ConsumableSettingsViewModel @Inject constructor(
     private val allCategories = ConsumableCategories.STANDARD_CATEGORIES +
                                  ConsumableCategories.ADDITIONAL_CATEGORIES
 
+    /** Есть ли что терять при выходе из формы */
+    val edits: FormEdits
+
     init {
-        loadSettings()
+        val draft = savedStateHandle.restoredDraft<ConsumableSettingsState>()
+        edits = savedStateHandle.keepDraft {
+            _state.value.takeIf { !it.isLoading && !it.isSaving && !it.isSaved }?.copy(error = null)
+        }
+        if (draft != null) _state.value = draft else loadSettings()
     }
 
     private fun loadSettings() {
@@ -50,15 +76,24 @@ class ConsumableSettingsViewModel @Inject constructor(
             try {
                 _state.value = _state.value.copy(isLoading = true)
 
-                preferences.selectedCategories.firstOrNull()?.let { selected ->
-                    _state.value = _state.value.copy(selectedCategories = selected)
-                }
+                val car = carRepository.getCarById(carId).firstOrNull()
+                val recorded = consumableRepository.getConsumablesByCarId(carId).firstOrNull().orEmpty()
+                    .map { it.category }.toSet() - ConsumableCategories.OTHER - ConsumableCategories.TIRES - ConsumableCategories.MOVED.keys
+                // Лишнее для этой машины не предлагаем, но категория с записями остаётся
+                _state.value = _state.value.copy(
+                    selectedCategories = preferences.selectedCategories(carId).firstOrNull().orEmpty(),
+                    standardCategories = ConsumableCategories.STANDARD_CATEGORIES
+                        .filter { it !in ConsumableCategories.hiddenFor(car) || it in recorded },
+                    additionalCategories = ConsumableCategories.ADDITIONAL_CATEGORIES
+                        .filter { it !in ConsumableCategories.hiddenFor(car) || it in recorded },
+                    recordedCategories = recorded
+                )
 
                 // Загрузить интервалы и объемы для всех категорий
                 val intervals = mutableMapOf<String, Pair<String, String>>()
                 val volumes = mutableMapOf<String, String>()
 
-                allCategories.forEach { category ->
+                (allCategories + _state.value.recordedCategories).distinct().forEach { category ->
                     val defaults = ConsumableCategories.DEFAULT_INTERVALS[category]
                     val mileage = preferences.getIntervalMileage(category).firstOrNull()
                     val days = preferences.getIntervalDays(category).firstOrNull()
@@ -82,7 +117,7 @@ class ConsumableSettingsViewModel @Inject constructor(
             } catch (e: Exception) {
                 _state.value = _state.value.copy(
                     isLoading = false,
-                    error = e.message
+                    error = e.toUiText(R.string.error_loading)
                 )
             }
         }
@@ -143,16 +178,16 @@ class ConsumableSettingsViewModel @Inject constructor(
         }
         if (invalid.isNotEmpty()) {
             _state.value = snapshot.copy(
-                error = "Проверьте значения: " + invalid.distinct().joinToString(", ")
+                error = UiText(R.string.error_check_values, args = listOf(ArrayList(invalid.distinct())))
             )
             return
         }
 
         _state.value = snapshot.copy(isSaving = true, error = null)
-        viewModelScope.launch {
+        viewModelScope.launchToEnd {
             try {
                 // Сохранить выбранные категории
-                preferences.saveSelectedCategories(snapshot.selectedCategories)
+                preferences.saveSelectedCategories(carId, snapshot.selectedCategories)
 
                 // Сохранить интервалы (null — убрать из настроек, действует умолчание)
                 intervals.forEach { (category, values) ->
@@ -172,7 +207,7 @@ class ConsumableSettingsViewModel @Inject constructor(
             } catch (e: Exception) {
                 _state.value = _state.value.copy(
                     isSaving = false,
-                    error = e.message
+                    error = e.toUiText(R.string.error_save_failed)
                 )
             }
         }

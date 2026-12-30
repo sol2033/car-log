@@ -1,7 +1,9 @@
 package com.carlog.presentation.screens.integrity
 
+import com.carlog.presentation.components.storedLabel
 import com.carlog.util.PickerDates
 import com.carlog.util.toDecimalOrNull
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -13,6 +15,7 @@ import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -21,13 +24,18 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.carlog.R
+import com.carlog.presentation.components.rememberTapSource
+import com.carlog.util.formatCurrency
+import com.carlog.util.formatNumber
 import com.carlog.data.integrity.EventCandidate
 import com.carlog.data.integrity.EventType
 import com.carlog.data.integrity.IntegrityFinding
+import com.carlog.domain.model.CarFormRules
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import com.carlog.presentation.components.MoneyVisualTransformation
+import com.carlog.presentation.components.text
 
 /**
  * Экран «Проверка данных»: находит следы бага редактирования и другие расхождения,
@@ -85,7 +93,7 @@ fun DataCheckScreen(
                 state.error?.let { message ->
                     item {
                         Text(
-                            text = message,
+                            text = message.text(),
                             color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodyMedium
                         )
@@ -100,8 +108,8 @@ fun DataCheckScreen(
                     FindingCard(
                         finding = finding,
                         onIgnore = { viewModel.ignoreFinding(finding) },
-                        onLinkPart = { candidate ->
-                            viewModel.linkPart(finding as IntegrityFinding.UnlinkedPart, candidate)
+                        onLinkPart = { candidate, remainderName ->
+                            viewModel.linkPart(finding as IntegrityFinding.UnlinkedPart, candidate, remainderName)
                         },
                         onApplyRepairCost = { serviceCost ->
                             viewModel.applyAccidentRepairCost(
@@ -221,7 +229,7 @@ private fun HiddenFindingsRow(
 private fun FindingCard(
     finding: IntegrityFinding,
     onIgnore: () -> Unit,
-    onLinkPart: (EventCandidate) -> Unit,
+    onLinkPart: (EventCandidate, String) -> Unit,
     onApplyRepairCost: (Double) -> Unit,
     onAlignCost: () -> Unit,
     onSetPurchaseInfo: (Long, Int) -> Unit,
@@ -267,19 +275,24 @@ private fun FindingCard(
 }
 
 @Composable
-private fun UnlinkedPartBody(
+internal fun UnlinkedPartBody(
     finding: IntegrityFinding.UnlinkedPart,
-    onLink: (EventCandidate) -> Unit
+    onLink: (EventCandidate, String) -> Unit
 ) {
     val dateFormat = SimpleDateFormat("dd.MM.yyyy", Locale.getDefault())
-    var selected by remember(finding.id) { mutableStateOf(finding.candidates.first()) }
+    // Ключ, а не сам кандидат: переживает прокрутку и поворот, а суммы события берутся свежие
+    var selectedKey by rememberSaveable(finding.id) { mutableStateOf(finding.candidates.first().key) }
+    val selected = finding.candidates.firstOrNull { it.key == selectedKey } ?: finding.candidates.first()
+    val remainderName = stringResource(R.string.data_check_other_parts_name)
 
     FindingTitle(stringResource(R.string.data_check_unlinked_part_title))
     Text(
-        text = "${finding.part.name} · %.2f ₽ · %s · %d км".format(
-            finding.part.price,
+        // Название — аргументом, а не внутри шаблона: «Антифриз 50%» ронял экран
+        text = "%s · %s · %s · %s".format(
+            finding.part.name,
+            formatCurrency(finding.part.price),
             dateFormat.format(Date(finding.part.installDate)),
-            finding.part.installMileage
+            stringResource(R.string.value_km, formatNumber(finding.part.installMileage))
         ),
         style = MaterialTheme.typography.bodyMedium
     )
@@ -291,10 +304,13 @@ private fun UnlinkedPartBody(
 
     Column {
         finding.candidates.forEach { candidate ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier.fillMaxWidth().clickable { selectedKey = candidate.key },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 RadioButton(
                     selected = selected == candidate,
-                    onClick = { selected = candidate }
+                    onClick = { selectedKey = candidate.key }
                 )
                 Column(modifier = Modifier.padding(start = 4.dp)) {
                     Text(
@@ -305,11 +321,11 @@ private fun UnlinkedPartBody(
                         text = when (candidate.type) {
                             EventType.BREAKDOWN -> stringResource(
                                 R.string.data_check_candidate_breakdown,
-                                candidate.declaredPartsCost ?: 0.0
+                                formatCurrency(candidate.declaredPartsCost ?: 0.0)
                             )
                             EventType.ACCIDENT -> stringResource(
                                 R.string.data_check_candidate_accident,
-                                candidate.declaredPartsCost ?: 0.0
+                                formatCurrency(candidate.declaredPartsCost ?: 0.0)
                             )
                         },
                         style = MaterialTheme.typography.bodySmall,
@@ -320,7 +336,7 @@ private fun UnlinkedPartBody(
         }
     }
 
-    Button(onClick = { onLink(selected) }) {
+    Button(onClick = { onLink(selected, remainderName) }) {
         Text(stringResource(R.string.data_check_link_part))
     }
 }
@@ -330,11 +346,11 @@ private fun AccidentRepairCostBody(
     finding: IntegrityFinding.AccidentWithoutRepairCost,
     onApply: (Double) -> Unit
 ) {
-    var serviceCost by remember(finding.id) { mutableStateOf("") }
+    var serviceCost by rememberSaveable(finding.id) { mutableStateOf("") }
 
     FindingTitle(stringResource(R.string.data_check_accident_cost_title))
     Text(
-        text = stringResource(R.string.data_check_accident_cost_body, finding.linkedPartsSum),
+        text = stringResource(R.string.data_check_accident_cost_body, formatCurrency(finding.linkedPartsSum)),
         style = MaterialTheme.typography.bodyMedium
     )
 
@@ -352,7 +368,7 @@ private fun AccidentRepairCostBody(
         Text(
             stringResource(
                 R.string.data_check_apply_repair_cost,
-                finding.linkedPartsSum + (serviceCost.toDecimalOrNull() ?: 0.0)
+                formatCurrency(finding.linkedPartsSum + (serviceCost.toDecimalOrNull() ?: 0.0))
             )
         )
     }
@@ -368,13 +384,13 @@ private fun BreakdownMismatchBody(
         text = stringResource(
             R.string.data_check_cost_mismatch_body,
             finding.breakdown.title,
-            finding.breakdown.partsCost,
-            finding.positionsSum
+            formatCurrency(finding.breakdown.partsCost),
+            formatCurrency(finding.positionsSum)
         ),
         style = MaterialTheme.typography.bodyMedium
     )
     Button(onClick = onAlign) {
-        Text(stringResource(R.string.data_check_align_cost, finding.positionsSum))
+        Text(stringResource(R.string.data_check_align_cost, formatCurrency(finding.positionsSum)))
     }
 }
 
@@ -385,11 +401,13 @@ private fun PurchaseInfoBody(
     onApply: (Long, Int) -> Unit
 ) {
     val dateFormat = SimpleDateFormat("dd.MM.yyyy", Locale.getDefault())
-    var date by remember(finding.id) { mutableStateOf(finding.car.purchaseDate ?: System.currentTimeMillis()) }
-    var mileage by remember(finding.id) {
+    var date by rememberSaveable(finding.id) { mutableStateOf(finding.car.purchaseDate ?: System.currentTimeMillis()) }
+    var mileage by rememberSaveable(finding.id) {
         mutableStateOf(finding.car.purchaseMileage?.toString() ?: "")
     }
-    var showDatePicker by remember(finding.id) { mutableStateOf(false) }
+    var showDatePicker by rememberSaveable(finding.id) { mutableStateOf(false) }
+    // То же правило, что в форме машины: иначе «пробег с покупки» уходил в минус
+    val mileageError = CarFormRules.purchaseMileageError(mileage, finding.car.currentMileage.toString())
 
     FindingTitle(stringResource(R.string.data_check_purchase_title))
     Text(
@@ -401,6 +419,7 @@ private fun PurchaseInfoBody(
         value = dateFormat.format(Date(date)),
         onValueChange = {},
         readOnly = true,
+        interactionSource = rememberTapSource { showDatePicker = true },
         label = { Text(stringResource(R.string.car_purchase_date)) },
         trailingIcon = {
             IconButton(onClick = { showDatePicker = true }) {
@@ -413,14 +432,16 @@ private fun PurchaseInfoBody(
     OutlinedTextField(
         value = mileage,
         onValueChange = { input -> mileage = input.filter { it.isDigit() } },
-        label = { Text(stringResource(R.string.car_purchase_mileage)) },
+        label = { Text(stringResource(R.string.car_purchase_mileage) + " *") },
+        isError = mileageError != null,
+        supportingText = mileageError?.let { { Text(it.text()) } },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         modifier = Modifier.fillMaxWidth()
     )
 
     Button(
         onClick = { onApply(date, mileage.toIntOrNull() ?: 0) },
-        enabled = mileage.toIntOrNull() != null
+        enabled = mileage.toIntOrNull() != null && mileageError == null
     ) {
         Text(stringResource(R.string.save))
     }
@@ -455,14 +476,14 @@ private fun DuplicateConsumablesBody(
     Text(
         text = stringResource(
             R.string.data_check_duplicate_body,
-            finding.category,
+            storedLabel(finding.category),
             finding.consumables.size
         ),
         style = MaterialTheme.typography.bodyMedium
     )
     finding.consumables.forEach { consumable ->
         Text(
-            text = "· %d км".format(consumable.installationMileage),
+            text = "· " + stringResource(R.string.value_km, formatNumber(consumable.installationMileage)),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -481,7 +502,7 @@ private fun StaleActiveConsumableBody(
     Text(
         text = stringResource(
             R.string.data_check_stale_active_body,
-            finding.category,
+            storedLabel(finding.category),
             finding.active.installationMileage,
             finding.newest.installationMileage
         ),

@@ -46,4 +46,4 @@ data class Part(
     val quantity: Int = 1,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
-)
+) : java.io.Serializable

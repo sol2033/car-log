@@ -144,4 +144,18 @@ class ReminderRulesTest {
         assertEquals(Duration.ofHours(23), ReminderScheduler.initialDelay(LocalDateTime.of(2026, 12, 14, 11, 0)))
         assertEquals(Duration.ofDays(1), ReminderScheduler.initialDelay(LocalDateTime.of(2026, 12, 14, 10, 0)))
     }
+
+    /** BUG-060: новое уведомление заменяло непрочитанное, и о прежнем сроке не узнавали */
+    @Test
+    fun `непрочитанное повторяется вместе с новым, но не само по себе`() {
+        val old = ReminderRules.collect(listOf(document(today.plusDays(5))), emptyList(), emptyList(), today)
+        val both = ReminderRules.collect(
+            listOf(document(today.plusDays(5)), document(today.plusDays(25), id = 2)), emptyList(), emptyList(), today
+        )
+        val sent = ReminderRules.plan(old, emptySet()).keysToKeep
+
+        assertEquals(both, ReminderRules.plan(both, sent, unread = sent).toShow)
+        assertEquals("прочитанное не повторяем", listOf(both[1]), ReminderRules.plan(both, sent).toShow)
+        assertTrue("нового нет — не звеним", ReminderRules.plan(old, sent, unread = sent).toShow.isEmpty())
+    }
 }

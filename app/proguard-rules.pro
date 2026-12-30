@@ -6,6 +6,9 @@
 # --- Читаемые стектрейсы в release-сборке ---
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
+# Имена своих классов — для журнала диагностики: `toUiText` ищет в стеке кадр com.carlog.*,
+# и по переименованным классам место сбоя из release-сборки было не узнать.
+-keepnames class com.carlog.**
 
 # --- Gson (Room TypeConverters в Converters.kt) ---
 # Gson восстанавливает List<String>/List<Long> через рефлексию по generic-сигнатуре

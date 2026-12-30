@@ -1,5 +1,6 @@
 package com.carlog.presentation.screens.info
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -26,22 +27,26 @@ fun AppInfoScreen(
 ) {
     var expandedSection by remember { mutableStateOf<String?>("important") }
     val scope = rememberCoroutineScope()
+    val leave: () -> Unit = {
+        if (isFirstTime) {
+            scope.launch {
+                viewModel.completeFirstLaunch()
+                onNavigateBack()
+            }
+        } else {
+            onNavigateBack()
+        }
+    }
+    // Справка первого запуска — единственный экран в стеке: системная «Назад» закрывала
+    // приложение, и при следующем открытии язык и приветствие показывались снова
+    BackHandler(enabled = isFirstTime, onBack = leave)
     
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.app_info_title)) },
                 navigationIcon = {
-                    IconButton(onClick = {
-                        if (isFirstTime) {
-                            scope.launch {
-                                viewModel.completeFirstLaunch()
-                                onNavigateBack()
-                            }
-                        } else {
-                            onNavigateBack()
-                        }
-                    }) {
+                    IconButton(onClick = leave) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
                     }
                 }

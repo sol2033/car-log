@@ -25,6 +25,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.carlog.R
+import com.carlog.util.openForOverwrite
 import com.carlog.data.diagnostics.DiagnosticEntry
 import com.carlog.data.diagnostics.DiagnosticLog
 import com.carlog.data.diagnostics.DiagnosticSeverity
@@ -54,7 +55,7 @@ fun DiagnosticsScreen(onNavigateBack: () -> Unit) {
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         val saved = runCatching {
-            context.contentResolver.openOutputStream(uri)?.use { stream ->
+            context.contentResolver.openForOverwrite(uri)?.use { stream ->
                 stream.write(DiagnosticLog.exportText().toByteArray())
             } ?: error("no stream")
         }.isSuccess

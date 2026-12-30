@@ -11,11 +11,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import com.carlog.R
+import com.carlog.presentation.components.ActionErrors
+import com.carlog.util.UiText
+import com.carlog.util.toUiText
 
 data class CarListState(
     val cars: List<Car> = emptyList(),
     val isLoading: Boolean = true,
-    val error: String? = null
+    val error: UiText? = null
 )
 
 @HiltViewModel
@@ -24,6 +28,9 @@ class CarListViewModel @Inject constructor(
     private val dataChangeNotifier: DataChangeNotifier
 ) : ViewModel() {
     
+    /** Сбой удаления показывается сообщением, список остаётся на месте */
+    val actionErrors = ActionErrors()
+
     private val _state = MutableStateFlow(CarListState())
     val state: StateFlow<CarListState> = _state.asStateFlow()
     
@@ -45,21 +52,17 @@ class CarListViewModel @Inject constructor(
                 _state.value = CarListState(
                     cars = emptyList(),
                     isLoading = false,
-                    error = e.message
+                    error = e.toUiText(R.string.error_loading)
                 )
             }
         }
     }
     
     fun deleteCar(car: Car) {
-        viewModelScope.launch {
-            try {
-                carRepository.deleteCar(car)
-                // Уведомляем о изменении данных
-                dataChangeNotifier.notifyDataChanged()
-            } catch (e: Exception) {
-                _state.value = _state.value.copy(error = e.message)
-            }
+        actionErrors.launch(viewModelScope, R.string.error_deleting) {
+            carRepository.deleteCar(car)
+            // Уведомляем о изменении данных
+            dataChangeNotifier.notifyDataChanged()
         }
     }
 }

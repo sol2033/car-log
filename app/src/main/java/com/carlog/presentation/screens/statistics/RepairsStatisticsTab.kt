@@ -1,5 +1,6 @@
 package com.carlog.presentation.screens.statistics
 
+import com.carlog.util.formatCurrency
 import com.carlog.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.clickable
@@ -22,6 +23,8 @@ import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+private val typeColors = listOf(Color(0xFF2196F3), Color(0xFF4CAF50), Color(0xFFFFC107))
+
 @Composable
 fun RepairsStatisticsTab(
     statistics: RepairsStatistics?,
@@ -41,6 +44,11 @@ fun RepairsStatisticsTab(
         return
     }
     
+    if (!showOverview && statistics.topParts.isEmpty()) {
+        EmptyTabContent(message = stringResource(R.string.stats_blocks_empty), modifier = modifier)
+        return
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -49,7 +57,7 @@ fun RepairsStatisticsTab(
     ) {
         if (showOverview) {
         // Monthly Repair Costs Bar Chart (скрываем для ALL_TIME)
-        if (statistics.monthlyRepairCosts.isNotEmpty() && selectedPeriod != StatisticsPeriod.ALL_TIME) {
+        if (statistics.monthlyRepairCosts.isNotEmpty() && StatisticsRangeText.showsTrend(selectedPeriod, specificMonth)) {
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -58,7 +66,7 @@ fun RepairsStatisticsTab(
                 Column(
                     modifier = Modifier.padding(16.dp)
                 ) {
-                    StatTitle(stringResource(R.string.stats_repairs_costs_by, statisticsGroupingLabel(selectedPeriod)), R.string.stats_help_repairs_by_period)
+                    StatTitle(stringResource(R.string.stats_repairs_costs_by, statisticsGroupingLabel(selectedPeriod, specificMonth)), R.string.stats_help_repairs_by_period)
                     
                     val dateRange = StatisticsRangeText.dateRange(selectedPeriod, specificMonth, LocalDate.now(), Locale.getDefault())
                     if (dateRange.isNotEmpty()) {
@@ -109,6 +117,22 @@ fun RepairsStatisticsTab(
             }
         }
         
+        // Ремонт / ТО / тюнинг — по стоимости запчастей, как в отчёте
+        if (statistics.maintenanceTypeDistribution.isNotEmpty()) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    StatTitle(stringResource(R.string.stats_maintenance_types), R.string.stats_help_maintenance_types)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    SimplePieChart(
+                        data = statistics.maintenanceTypeDistribution.mapIndexed { index, item ->
+                            PieChartData(item.category, item.amount.toFloat(), typeColors[index % typeColors.size])
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+
         // Key Metrics
         Card(
             modifier = Modifier.fillMaxWidth()

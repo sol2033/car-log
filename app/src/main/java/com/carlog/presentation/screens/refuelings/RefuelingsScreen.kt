@@ -1,5 +1,10 @@
 package com.carlog.presentation.screens.refuelings
 
+import com.carlog.util.formatCurrency
+import com.carlog.util.formatVolume
+import com.carlog.presentation.components.ActionErrorToast
+import com.carlog.presentation.components.ListWithFabPadding
+import com.carlog.presentation.components.storedLabel
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -21,6 +26,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.carlog.R
+import com.carlog.presentation.components.ConfirmDeleteDialog
+import com.carlog.domain.model.ConsumptionSegment
 import com.carlog.domain.model.FuelConsumptionCalculator
 import com.carlog.domain.model.Refueling
 import com.carlog.presentation.components.FuelConsumptionBlock
@@ -35,19 +42,22 @@ fun RefuelingsScreen(
     onNavigateToAddRefueling: (Long, Long?) -> Unit,
     viewModel: RefuelingsViewModel = hiltViewModel()
 ) {
+    ActionErrorToast(viewModel.actionErrors)
     LaunchedEffect(carId) {
         viewModel.setCarId(carId)
     }
     
     val car by viewModel.car.collectAsState()
-    val refuelings by viewModel.refuelings.collectAsState()
+    val loadedRefuelings by viewModel.refuelings.collectAsState()
+    val refuelings = loadedRefuelings.orEmpty()
     val totalCost by viewModel.totalCost.collectAsState()
     val totalLiters by viewModel.totalLiters.collectAsState()
     val consumption by viewModel.consumption.collectAsState()
     val consumptionSince by viewModel.consumptionSince.collectAsState()
+    val segments by viewModel.segments.collectAsState()
     
     val isElectric = car?.fuelType == "Электро"
-    val title = if (isElectric) "Зарядки" else "Заправки"
+    val title = if (isElectric) stringResource(R.string.charging_title) else stringResource(R.string.refuelings)
     
     Scaffold(
         topBar = {
@@ -63,11 +73,10 @@ fun RefuelingsScreen(
         floatingActionButton = {
             FloatingActionButton(
                 onClick = { onNavigateToAddRefueling(carId, null) },
-                containerColor = if (isElectric) Color(0xFF4CAF50) else Color(0xFF2196F3)
             ) {
                 Icon(
-                    imageVector = if (isElectric) Icons.Default.Add else Icons.Default.Add,
-                    contentDescription = "Добавить"
+                    imageVector = Icons.Default.Add,
+                    contentDescription = stringResource(R.string.add)
                 )
             }
         }
@@ -78,7 +87,9 @@ fun RefuelingsScreen(
                 .padding(padding)
         ) {
             // Список заправок
-            if (refuelings.isEmpty()) {
+            if (loadedRefuelings == null) {
+                // Ещё грузится: «Нет записей» здесь было бы неправдой
+            } else if (refuelings.isEmpty()) {
                 Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
@@ -94,8 +105,13 @@ fun RefuelingsScreen(
                         )
                         Spacer(modifier = Modifier.height(16.dp))
                         Text(
-                            text = if (isElectric) "Нет записей о зарядках" else "Нет записей о заправках",
+                            text = if (isElectric) stringResource(R.string.chargings_empty) else stringResource(R.string.refuelings_empty),
                             style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.outline
+                        )
+                        Text(
+                            text = stringResource(R.string.tap_plus_to_add),
+                            style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.outline
                         )
                     }
@@ -103,7 +119,7 @@ fun RefuelingsScreen(
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
+                    contentPadding = ListWithFabPadding,
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     // Сводка — первым элементом списка: с расходом по нескольким топливам
@@ -119,7 +135,7 @@ fun RefuelingsScreen(
                                 modifier = Modifier.padding(16.dp)
                             ) {
                                 Text(
-                                    text = "Статистика",
+                                    text = stringResource(R.string.nav_statistics),
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -131,7 +147,7 @@ fun RefuelingsScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     StatItem(
-                                        label = if (isElectric) "Зарядок" else "Заправок",
+                                        label = if (isElectric) stringResource(R.string.chargings_count) else stringResource(R.string.refuelings_count),
                                         value = "${refuelings.size}"
                                     )
                             
@@ -139,7 +155,7 @@ fun RefuelingsScreen(
                                     val units = consumption.map { it.unit }.distinct()
                                     if (units.size == 1) {
                                         StatItem(
-                                            label = "Всего ${units.single()}",
+                                            label = stringResource(R.string.total_units, storedLabel(units.single())),
                                             value = String.format("%.1f", totalLiters ?: 0.0)
                                         )
                                     }
@@ -148,8 +164,8 @@ fun RefuelingsScreen(
                                 Spacer(modifier = Modifier.height(8.dp))
                         
                                 StatItem(
-                                    label = "Общая стоимость",
-                                    value = String.format("%.0f ₽", totalCost ?: 0.0)
+                                    label = stringResource(R.string.total_cost),
+                                    value = formatCurrency(totalCost ?: 0.0)
                                 )
 
                                 // Расход и пробег на баке по каждой группе топлива: у машины с ГБО
@@ -161,7 +177,7 @@ fun RefuelingsScreen(
                                         Spacer(modifier = Modifier.height(12.dp))
                                         if (consumption.size > 1) {
                                             Text(
-                                                text = group.group,
+                                                text = storedLabel(group.group),
                                                 style = MaterialTheme.typography.titleSmall,
                                                 fontWeight = FontWeight.Bold
                                             )
@@ -172,7 +188,8 @@ fun RefuelingsScreen(
                                             consumptionSince = consumptionSince,
                                             onRequestReset = viewModel::requestConsumptionReset,
                                             onCancelPending = viewModel::cancelConsumptionReset,
-                                            onClearReset = viewModel::clearConsumptionReset
+                                            onClearReset = viewModel::clearConsumptionReset,
+                                            onStartFrom = viewModel::startConsumptionFrom
                                         )
                                     }
                                 }
@@ -184,6 +201,7 @@ fun RefuelingsScreen(
                         RefuelingCard(
                             refueling = refueling,
                             isElectric = isElectric,
+                            segment = segments[refueling.id],
                             onClick = { onNavigateToAddRefueling(carId, refueling.id) },
                             onDelete = { viewModel.deleteRefueling(refueling) }
                         )
@@ -214,10 +232,13 @@ private fun StatItem(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RefuelingCard(
     refueling: Refueling,
     isElectric: Boolean,
+    // Расход отрезка, который эта заправка «до полного» закрывает; null — не закрывает
+    segment: ConsumptionSegment?,
     onClick: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -286,14 +307,14 @@ private fun RefuelingCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = SimpleDateFormat("dd MMM yyyy", Locale("ru")).format(Date(refueling.date)),
+                        text = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(refueling.date)),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
                     
                     if (refueling.totalCost != null) {
                         Text(
-                            text = "${String.format("%.0f", refueling.totalCost)} ₽",
+                            text = formatCurrency(refueling.totalCost),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary
@@ -301,21 +322,75 @@ private fun RefuelingCard(
                     }
                 }
                 
+                // Присадка и AdBlue — отдельной строкой: сумма сверху — только за топливо
+                val extras = listOfNotNull(
+                    if (refueling.additiveName != null || refueling.additiveCost != null) {
+                        listOfNotNull(
+                            refueling.additiveName ?: stringResource(R.string.additive_default_name),
+                            refueling.additiveCost?.let { formatCurrency(it) }
+                        ).joinToString(" ")
+                    } else null,
+                    if (refueling.adBlueLiters != null || refueling.adBlueCost != null) {
+                        listOfNotNull(
+                            "AdBlue",
+                            refueling.adBlueLiters?.let { stringResource(R.string.value_liters, formatVolume(it)) },
+                            refueling.adBlueCost?.let { formatCurrency(it) }
+                        ).joinToString(" ")
+                    } else null
+                )
+                if (extras.isNotEmpty()) {
+                    Text(
+                        text = "+ " + extras.joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                
                 Spacer(modifier = Modifier.height(4.dp))
                 
-                Row(
+                // С переносом: на узком экране отметка «До полного» сжималась до пары букв в строке
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        text = "${refueling.liters} ${FuelConsumptionCalculator.volumeUnit(refueling.fuelType)}",
+                        text = "${formatVolume(refueling.liters)} ${storedLabel(FuelConsumptionCalculator.volumeUnit(refueling.fuelType))}",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     
                     Text(
-                        text = refueling.fuelType,
+                        text = storedLabel(refueling.fuelType),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.primary
                     )
+
+                    if (refueling.isFullTank) {
+                        Text(
+                            text = stringResource(R.string.refueling_full_badge),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
+                    }
+                }
+
+                if (segment != null) {
+                    val unit = storedLabel(FuelConsumptionCalculator.volumeUnit(refueling.fuelType))
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = (if (segment.isApproximate) "≈ " else "") + stringResource(
+                            R.string.refueling_segment_consumption,
+                            java.text.DecimalFormat("#,##0.0").format(segment.per100Km),
+                            unit,
+                            java.text.DecimalFormat("#,##0").format(segment.distanceKm)
+                        ),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    if (segment.isOutlier) {
+                        Text(
+                            text = stringResource(R.string.refueling_segment_outlier),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
                 }
                 
                 if (refueling.stationName != null) {
@@ -332,7 +407,7 @@ private fun RefuelingCard(
             IconButton(onClick = { showDeleteDialog = true }) {
                 Icon(
                     imageVector = Icons.Default.Delete,
-                    contentDescription = "Удалить",
+                    contentDescription = stringResource(R.string.delete),
                     tint = MaterialTheme.colorScheme.error
                 )
             }
@@ -340,25 +415,11 @@ private fun RefuelingCard(
     }
     
     if (showDeleteDialog) {
-        AlertDialog(
-            onDismissRequest = { showDeleteDialog = false },
-            title = { Text(stringResource(R.string.delete_refueling_title)) },
-            text = { Text(stringResource(R.string.delete_expense_message)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onDelete()
-                        showDeleteDialog = false
-                    }
-                ) {
-                    Text(stringResource(R.string.delete))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDeleteDialog = false }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            }
+        ConfirmDeleteDialog(
+            title = stringResource(R.string.delete_refueling_title),
+            text = stringResource(R.string.delete_expense_message),
+            onConfirm = onDelete,
+            onDismiss = { showDeleteDialog = false }
         )
     }
 }

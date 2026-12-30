@@ -1,5 +1,7 @@
 package com.carlog.presentation.screens.documents
 
+import com.carlog.presentation.components.rememberExitGuard
+import com.carlog.presentation.components.storedLabel
 import com.carlog.util.PickerDates
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -18,12 +20,16 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.carlog.R
+import com.carlog.presentation.components.ErrorText
+import com.carlog.util.formatCurrency
+import com.carlog.presentation.util.LocalCurrency
 import com.carlog.presentation.components.SingleAttachmentPicker
 import com.carlog.domain.model.DocumentTypes
 import com.carlog.util.FileHelper
 import java.text.SimpleDateFormat
 import java.util.*
 import com.carlog.presentation.components.MoneyVisualTransformation
+import com.carlog.presentation.components.text
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -65,12 +71,15 @@ fun AddDocumentScreen(
         }
     }
 
+    val exit = rememberExitGuard(viewModel.edits, onNavigateBack)
+
     Scaffold(
+        modifier = exit.modifier,
         topBar = {
             TopAppBar(
                 title = { Text(screenTitle) },
                 navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
+                    IconButton(onClick = exit.leave) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
                     }
                 },
@@ -96,7 +105,7 @@ fun AddDocumentScreen(
                 onExpandedChange = { if (!viewModel.isRenewMode) showTypeMenu = it }
             ) {
                 OutlinedTextField(
-                    value = type,
+                    value = storedLabel(type),
                     onValueChange = {},
                     readOnly = true,
                     enabled = !viewModel.isRenewMode,
@@ -115,7 +124,7 @@ fun AddDocumentScreen(
                 ) {
                     DocumentTypes.ALL.forEach { docType ->
                         DropdownMenuItem(
-                            text = { Text(docType) },
+                            text = { Text(storedLabel(docType)) },
                             onClick = {
                                 viewModel.updateType(docType)
                                 showTypeMenu = false
@@ -137,7 +146,7 @@ fun AddDocumentScreen(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     isError = customNameError != null,
-                    supportingText = customNameError?.let { { Text(it) } }
+                    supportingText = customNameError?.let { { ErrorText(it) } }
                 )
             }
 
@@ -240,11 +249,7 @@ fun AddDocumentScreen(
                             )
                         }
                         expiryDateError?.let {
-                            Text(
-                                text = it,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error
-                            )
+                            ErrorText(it)
                         }
                     }
                     Icon(
@@ -265,9 +270,9 @@ fun AddDocumentScreen(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 isError = costError != null,
-                supportingText = costError?.let { { Text(it) } },
+                supportingText = costError?.let { { ErrorText(it) } },
                 trailingIcon = {
-                    Text("₽", style = MaterialTheme.typography.bodyLarge)
+                    Text(LocalCurrency.current.symbol, style = MaterialTheme.typography.bodyLarge)
                 }
             )
 
@@ -377,7 +382,7 @@ fun AddDocumentScreen(
         AlertDialog(
             onDismissRequest = viewModel::dismissSaveError,
             title = { Text(stringResource(R.string.save_error_title)) },
-            text = { Text(message) },
+            text = { Text(message.text()) },
             confirmButton = {
                 TextButton(onClick = viewModel::dismissSaveError) {
                     Text(stringResource(R.string.ok))

@@ -1,5 +1,7 @@
 package com.carlog.presentation.screens.cardetail
 
+import com.carlog.presentation.components.ActionErrorToast
+import com.carlog.presentation.components.storedLabel
 import com.carlog.util.toMileageOrNull
 import com.carlog.util.formatCurrency
 import androidx.compose.foundation.layout.*
@@ -15,6 +17,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
@@ -24,9 +27,15 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import coil.compose.AsyncImage
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import com.carlog.R
+import com.carlog.presentation.components.ConfirmDeleteDialog
+import com.carlog.presentation.components.EntryDialogProperties
+import com.carlog.util.formatNumber
 import com.carlog.presentation.components.AttachmentsRow
 import com.carlog.domain.model.Car
+import com.carlog.presentation.components.text
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -45,6 +54,7 @@ fun CarDetailScreen(
     onNavigateToFines: ((Long) -> Unit)? = null,
     viewModel: CarDetailViewModel = hiltViewModel()
 ) {
+    ActionErrorToast(viewModel.actionErrors)
     val uiState by viewModel.uiState.collectAsState()
     val showDeleteDialog by viewModel.showDeleteDialog.collectAsState()
     val showUpdateMileageDialog by viewModel.showUpdateMileageDialog.collectAsState()
@@ -62,13 +72,13 @@ fun CarDetailScreen(
             TopAppBar(
                 title = { 
                     when (val state = uiState) {
-                        is CarDetailUiState.Success -> Text("${state.car.brand} ${state.car.model}")
+                        is CarDetailUiState.Success -> Text("${state.car.brand} ${state.car.model}", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         else -> Text(stringResource(R.string.car_details))
                     }
                 },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
                     }
                 },
                 actions = {
@@ -129,7 +139,7 @@ fun CarDetailScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = state.message,
+                        text = state.message.text(),
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.error
                     )
@@ -150,26 +160,11 @@ fun CarDetailScreen(
     // Delete confirmation dialog
     if (showDeleteDialog && uiState is CarDetailUiState.Success) {
         val car = (uiState as CarDetailUiState.Success).car
-        AlertDialog(
-            onDismissRequest = { viewModel.dismissDeleteDialog() },
-            title = { Text(stringResource(R.string.delete_car)) },
-            text = { Text(stringResource(R.string.delete_car_confirmation, "${car.brand} ${car.model}")) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.deleteCar(car) {
-                            onNavigateBack()
-                        }
-                    }
-                ) {
-                    Text(stringResource(R.string.delete))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { viewModel.dismissDeleteDialog() }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            }
+        ConfirmDeleteDialog(
+            title = stringResource(R.string.delete_car),
+            text = stringResource(R.string.delete_car_confirmation, "${car.brand} ${car.model}"),
+            onConfirm = { viewModel.deleteCar(car) { onNavigateBack() } },
+            onDismiss = { viewModel.dismissDeleteDialog() }
         )
     }
 
@@ -200,11 +195,13 @@ fun CarDetailScreen(
     // Mileage input dialog
     if (showMileageInputDialog && uiState is CarDetailUiState.Success) {
         val car = (uiState as CarDetailUiState.Success).car
-        var newMileage by remember { mutableStateOf(car.currentMileage.toString()) }
+        val enterNumber = stringResource(R.string.error_enter_number)
+        var newMileage by rememberSaveable { mutableStateOf(car.currentMileage.toString()) }
         var errorMessage by remember { mutableStateOf<String?>(null) }
 
         AlertDialog(
             onDismissRequest = { viewModel.dismissMileageInputDialog() },
+            properties = EntryDialogProperties,
             title = { Text(stringResource(R.string.new_mileage_dialog_title)) },
             text = {
                 Column {
@@ -228,7 +225,7 @@ fun CarDetailScreen(
                         val mileageValue = newMileage.toMileageOrNull()
                         when {
                             mileageValue == null || mileageValue < 0 -> {
-                                errorMessage = "Введите корректное число"
+                                errorMessage = enterNumber
                             }
                             else -> {
                                 // Меньше текущего — не ошибка: покажется предупреждение с подтверждением
@@ -343,7 +340,7 @@ fun CarDetailContent(
                     color = MaterialTheme.colorScheme.primary
                 )
                 Text(
-                    text = "${car.currentMileage} ${stringResource(R.string.km)}",
+                    text = stringResource(R.string.value_km, formatNumber(car.currentMileage)),
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -394,12 +391,12 @@ fun CarDetailContent(
                         fontWeight = FontWeight.Bold
                     )
                     
-                    car.bodyType?.let { InfoRow(label = stringResource(R.string.body_type), value = it) }
+                    car.bodyType?.let { InfoRow(label = stringResource(R.string.body_type), value = storedLabel(it)) }
                     car.engineModel?.let { InfoRow(label = stringResource(R.string.engine_model), value = it) }
                     car.engineVolume?.let { InfoRow(label = stringResource(R.string.engine_volume), value = "$it ${stringResource(R.string.liters)}") }
-                    car.transmissionType?.let { InfoRow(label = stringResource(R.string.transmission_type), value = it) }
-                    car.driveType?.let { InfoRow(label = stringResource(R.string.drive_type), value = it) }
-                    InfoRow(label = stringResource(R.string.fuel_type), value = car.fuelType)
+                    car.transmissionType?.let { InfoRow(label = stringResource(R.string.transmission_type), value = storedLabel(it)) }
+                    car.driveType?.let { InfoRow(label = stringResource(R.string.drive_type), value = storedLabel(it)) }
+                    InfoRow(label = stringResource(R.string.fuel_type), value = storedLabel(car.fuelType))
                 }
             }
         }
@@ -744,7 +741,7 @@ fun InfoRow(
 ) {
     Row(
         modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Text(
             text = label,
@@ -754,7 +751,9 @@ fun InfoRow(
         Text(
             text = value,
             style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Medium
+            fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1f)
         )
     }
 }

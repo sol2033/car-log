@@ -31,7 +31,7 @@ interface RefuelingDao {
     @Query("SELECT COUNT(*) FROM refuelings WHERE carId = :carId")
     fun getRefuelingsCountByCarId(carId: Long): Flow<Int>
     
-    @Query("SELECT SUM(totalCost) FROM refuelings WHERE carId = :carId AND totalCost IS NOT NULL")
+    @Query("SELECT SUM(COALESCE(totalCost, 0) + COALESCE(additiveCost, 0) + COALESCE(adBlueCost, 0)) FROM refuelings WHERE carId = :carId")
     fun getTotalCostByCarId(carId: Long): Flow<Double?>
     
     @Query("SELECT SUM(liters) FROM refuelings WHERE carId = :carId")

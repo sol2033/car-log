@@ -1,6 +1,9 @@
 package com.carlog.presentation.screens.refuelings
 
+import com.carlog.presentation.components.rememberExitGuard
+import com.carlog.presentation.components.storedLabel
 import com.carlog.util.PickerDates
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,11 +21,18 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.carlog.R
+import com.carlog.presentation.components.ErrorText
+import com.carlog.util.moneyLabel
+import com.carlog.domain.model.AdBlueInput
+import com.carlog.presentation.components.AdBlueFields
+import com.carlog.presentation.components.AdditiveFields
 import com.carlog.presentation.components.NameSuggestionChips
 import com.carlog.domain.model.FuelConsumptionCalculator
+import com.carlog.util.toDecimalOrNull
 import java.text.SimpleDateFormat
 import java.util.*
 import com.carlog.presentation.components.MoneyVisualTransformation
+import com.carlog.presentation.components.text
 
 // Функция для локализации типов топлива
 @Composable
@@ -34,7 +44,7 @@ fun getFuelTypeLocalized(fuelType: String?): String {
         "газ" -> stringResource(R.string.fuel_type_gaz)
         "пропан", "lpg" -> stringResource(R.string.fuel_type_lpg)
         "метан", "cng" -> stringResource(R.string.fuel_type_cng)
-        else -> fuelType ?: ""
+        else -> fuelType?.let { storedLabel(it) } ?: ""
     }
 }
 
@@ -63,9 +73,20 @@ fun AddRefuelingScreen(
     val totalCostError by viewModel.totalCostError
     val fuelDistance by viewModel.fuelDistance
     val fuelDistanceError by viewModel.fuelDistanceError
+    val fullTankTracking by viewModel.fullTankTracking.collectAsState()
+    val isFullTank by viewModel.isFullTank
+    // Объём бака, если литров заметно больше него, — для подсказки под полем; иначе null
+    val litersOverTank = FuelConsumptionCalculator
+        .tankCapacity(FuelConsumptionCalculator.fuelGroup(fuelType), car)
+        ?.takeIf { FuelConsumptionCalculator.exceedsTank(liters.toDecimalOrNull(), it) }
+        ?.let { java.text.DecimalFormat("#.##").format(it) }
     val stationName by viewModel.stationName
     val stationNameSuggestions by viewModel.stationNameSuggestions.collectAsState()
     val isSaving by viewModel.isSaving.collectAsState()
+    val isSaved by viewModel.isSaved.collectAsState()
+    LaunchedEffect(isSaved) {
+        if (isSaved) onNavigateBack()
+    }
     val notes by viewModel.notes
     val availableFuelTypes by viewModel.availableFuelTypes.collectAsState()
     val saveError by viewModel.saveError
@@ -75,7 +96,7 @@ fun AddRefuelingScreen(
         AlertDialog(
             onDismissRequest = { viewModel.dismissSaveError() },
             title = { Text(stringResource(R.string.save_error_title)) },
-            text = { Text(message) },
+            text = { Text(message.text()) },
             confirmButton = {
                 TextButton(onClick = { viewModel.dismissSaveError() }) {
                     Text(stringResource(R.string.ok))
@@ -86,31 +107,32 @@ fun AddRefuelingScreen(
 
     val isElectric = car?.fuelType == "Электро"
     // Метан заправляют в м³, электричество — в кВт·ч: подписи следуют выбранному топливу
-    val unit = FuelConsumptionCalculator.volumeUnit(fuelType.ifEmpty { car?.fuelType ?: "" })
+    val unit = storedLabel(FuelConsumptionCalculator.volumeUnit(fuelType.ifEmpty { car?.fuelType ?: "" }))
     val title = if (refuelingId == null) {
-        if (isElectric) "Добавить зарядку" else "Добавить заправку"
+        if (isElectric) stringResource(R.string.add_charging) else stringResource(R.string.add_refueling)
     } else {
-        if (isElectric) "Редактировать зарядку" else "Редактировать заправку"
+        if (isElectric) stringResource(R.string.edit_charging) else stringResource(R.string.edit_refueling)
     }
     
     var showDatePicker by remember { mutableStateOf(false) }
     var showFuelTypeMenu by remember { mutableStateOf(false) }
     
+    val exit = rememberExitGuard(viewModel.edits, onNavigateBack)
+
     Scaffold(
+        modifier = exit.modifier,
         topBar = {
             TopAppBar(
                 title = { Text(title) },
                 navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
+                    IconButton(onClick = exit.leave) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
                     }
                 },
                 actions = {
                     IconButton(
                         onClick = {
-                            viewModel.saveRefueling {
-                                onNavigateBack()
-                            }
+                            viewModel.saveRefueling()
                         },
                         enabled = !isSaving
                     ) {
@@ -142,12 +164,12 @@ fun AddRefuelingScreen(
                 ) {
                     Column {
                         Text(
-                            text = "Дата",
+                            text = stringResource(R.string.report_col_date),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = SimpleDateFormat("dd MMMM yyyy", Locale("ru")).format(Date(date)),
+                            text = SimpleDateFormat("dd MMMM yyyy", Locale.getDefault()).format(Date(date)),
                             style = MaterialTheme.typography.bodyLarge
                         )
                     }
@@ -168,7 +190,7 @@ fun AddRefuelingScreen(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 isError = mileageError != null,
-                supportingText = mileageError?.let { { Text(it) } }
+                supportingText = mileageError?.let { { ErrorText(it) } }
             )
             
             // Количество литров/кВт·ч
@@ -180,7 +202,17 @@ fun AddRefuelingScreen(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 isError = litersError != null,
-                supportingText = litersError?.let { { Text(it) } }
+                // Больше бака — подсказка, а не ошибка: реальный бак бывает больше паспортного.
+                // null, когда сказать нечего: пустой слот всё равно занимал бы строку под полем
+                supportingText = litersError?.let { error -> { ErrorText(error) } }
+                    ?: litersOverTank?.let { tank ->
+                        {
+                            Text(
+                                stringResource(R.string.refueling_liters_over_tank, "$tank $unit"),
+                                color = MaterialTheme.colorScheme.tertiary
+                            )
+                        }
+                    }
             )
             
             // Тип топлива
@@ -189,7 +221,7 @@ fun AddRefuelingScreen(
                 onExpandedChange = { showFuelTypeMenu = it }
             ) {
                 OutlinedTextField(
-                    value = fuelType,
+                    value = storedLabel(fuelType),
                     onValueChange = {},
                     readOnly = true,
                     label = { Text(stringResource(R.string.fuel_type_label)) },
@@ -225,7 +257,7 @@ fun AddRefuelingScreen(
                                 text = { 
                                     Column {
                                         Text(
-                                            text = "Газ",
+                                            text = stringResource(R.string.gas_label),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.primary
                                         )
@@ -237,7 +269,7 @@ fun AddRefuelingScreen(
                         }
                         
                         DropdownMenuItem(
-                            text = { Text(type) },
+                            text = { Text(storedLabel(type)) },
                             onClick = {
                                 viewModel.onFuelTypeChanged(type)
                                 showFuelTypeMenu = false
@@ -250,9 +282,42 @@ fun AddRefuelingScreen(
                 }
             }
             
+            // «До полного» — только когда учёт полного бака включён в настройках статистики
+            if (fullTankTracking) {
+                val group = FuelConsumptionCalculator.fuelGroup(fuelType)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { viewModel.onFullTankChanged(!isFullTank) },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(
+                            when (group) {
+                                FuelConsumptionCalculator.GAS -> R.string.refueling_full_tank_gas
+                                FuelConsumptionCalculator.ELECTRIC -> R.string.refueling_full_tank_electric
+                                else -> R.string.refueling_full_tank
+                            }
+                        ),
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(checked = isFullTank, onCheckedChange = viewModel::onFullTankChanged)
+                }
+                Text(
+                    // Про отстрел пистолета — не для зарядки
+                    text = stringResource(
+                        if (group == FuelConsumptionCalculator.ELECTRIC) R.string.refueling_full_charge_hint
+                        else R.string.refueling_full_tank_hint
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
             // Заголовок для стоимости
             Text(
-                text = "Стоимость (укажите один из вариантов) *",
+                text = stringResource(R.string.refueling_cost_title),
                 style = MaterialTheme.typography.titleSmall,
                 color = if (pricePerLiterError != null || totalCostError != null) {
                     MaterialTheme.colorScheme.error
@@ -265,7 +330,7 @@ fun AddRefuelingScreen(
             OutlinedTextField(
                 value = pricePerLiter,
                 onValueChange = viewModel::onPricePerLiterChanged,
-                label = { Text(stringResource(R.string.refueling_price_per_unit_label, unit)) },
+                label = { Text(moneyLabel(R.string.refueling_price_per_unit_label, unit)) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 visualTransformation = MoneyVisualTransformation,
                 singleLine = true,
@@ -273,7 +338,7 @@ fun AddRefuelingScreen(
                 isError = pricePerLiterError != null,
                 supportingText = {
                     pricePerLiterError?.let { 
-                        Text(it) 
+                        ErrorText(it)
                     } ?: if (pricePerLiter.isNotEmpty()) {
                         Text(stringResource(R.string.auto_calculated_total))
                     } else {
@@ -286,7 +351,7 @@ fun AddRefuelingScreen(
             OutlinedTextField(
                 value = totalCost,
                 onValueChange = viewModel::onTotalCostChanged,
-                label = { Text(stringResource(R.string.total_cost_rub)) },
+                label = { Text(moneyLabel(R.string.total_cost_rub)) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 visualTransformation = MoneyVisualTransformation,
                 singleLine = true,
@@ -295,7 +360,7 @@ fun AddRefuelingScreen(
                 isError = totalCostError != null,
                 supportingText = {
                     totalCostError?.let {
-                        Text(it)
+                        ErrorText(it)
                     } ?: if (pricePerLiter.isEmpty()) {
                         Text(stringResource(R.string.fill_if_no_price_per_liter))
                     } else {
@@ -304,6 +369,14 @@ fun AddRefuelingScreen(
                 }
             )
             
+            // Электромобилю присадку лить некуда
+            if (!isElectric) {
+                AdditiveFields(viewModel.additive.value, viewModel::onAdditiveChanged)
+            }
+            if (AdBlueInput.supports(fuelType)) {
+                AdBlueFields(viewModel.adBlue.value, viewModel::onAdBlueChanged)
+            }
+
             // Км на этом топливе: у машины с ГБО общий пробег делится между газом и бензином,
             // и без этого расход каждого топлива считается только приблизительно
             if (car?.hasGasEquipment == true) {
@@ -316,7 +389,7 @@ fun AddRefuelingScreen(
                     modifier = Modifier.fillMaxWidth(),
                     isError = fuelDistanceError != null,
                     supportingText = {
-                        Text(fuelDistanceError ?: stringResource(R.string.refueling_fuel_distance_hint))
+                        ErrorText(fuelDistanceError, stringResource(R.string.refueling_fuel_distance_hint))
                     }
                 )
             }
@@ -326,10 +399,10 @@ fun AddRefuelingScreen(
                 OutlinedTextField(
                     value = stationName,
                     onValueChange = viewModel::onStationNameChanged,
-                    label = { Text(if (isElectric) "Название зарядной станции" else "Название заправки") },
+                    label = { Text(if (isElectric) stringResource(R.string.charging_station_name) else stringResource(R.string.fuel_station_name)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
-                    supportingText = { Text("Опционально") }
+                    supportingText = { Text(stringResource(R.string.optional)) }
                 )
                 NameSuggestionChips(
                     suggestions = stationNameSuggestions,
@@ -353,9 +426,7 @@ fun AddRefuelingScreen(
             // Кнопка Сохранить
             Button(
                 onClick = {
-                    viewModel.saveRefueling {
-                        onNavigateBack()
-                    }
+                    viewModel.saveRefueling()
                 },
                 enabled = !isSaving,
                 modifier = Modifier.fillMaxWidth(),

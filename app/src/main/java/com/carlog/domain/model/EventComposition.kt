@@ -35,6 +35,8 @@ data class EventCostSplit(
  */
 object EventComposition {
 
+    private const val HALF_KOPECK = 0.005
+
     /** Порядок сегментов на карточке и чипов: фиксированный, чтобы цвета не прыгали */
     val DISPLAY_ORDER = listOf(
         MaintenanceType.SCHEDULED_SERVICE,
@@ -55,18 +57,22 @@ object EventComposition {
      * Считаем по наличию позиций, а не по деньгам: позиция с нулевой ценой в событии всё равно
      * есть, и прятать из-за неё сегмент карточки неправильно.
      *
-     * @param fallbackType `Breakdown.maintenanceType` — используется, только если позиций нет.
+     * @param fallbackType `Breakdown.maintenanceType` — используется, только если позиций нет
+     * либо запчасти рядом с расходниками введены одной суммой.
+     * @param unlistedCost стоимость запчастей события сверх его позиций: рядом с одними расходниками
+     * это запчасти общей суммой, и тип у них — выбранный. Туда же их деньги относит [split]
      */
     fun typesOf(
         fallbackType: MaintenanceType?,
         hasConsumables: Boolean,
-        partTypes: List<MaintenanceType>
+        partTypes: List<MaintenanceType>,
+        unlistedCost: Double = 0.0
     ): List<MaintenanceType> {
         val present = mutableSetOf<MaintenanceType>()
         if (hasConsumables) present += MaintenanceType.SCHEDULED_SERVICE
         present += partTypes
 
-        if (present.isEmpty()) {
+        if (present.isEmpty() || (partTypes.isEmpty() && unlistedCost >= HALF_KOPECK)) {
             // Событие без позиций: только работы либо запчасти общей суммой
             present += fallbackType ?: MaintenanceType.REPAIR
         }
@@ -106,13 +112,40 @@ object EventComposition {
         )
 
         val remainder = partsCost - byPositions.total
-        if (remainder == 0.0) return byPositions
+        // Меньше полкопейки — не деньги, а хвост сложения Double: из него выходила строка «0,00 ₽»
+        if (kotlin.math.abs(remainder) < HALF_KOPECK) return byPositions
 
         val bucket = fallbackType ?: MaintenanceType.REPAIR
-        return byPositions + when (bucket) {
-            MaintenanceType.SCHEDULED_SERVICE -> EventCostSplit(scheduledService = remainder)
-            MaintenanceType.REPAIR -> EventCostSplit(repair = remainder)
-            MaintenanceType.MODIFICATION -> EventCostSplit(modification = remainder)
-        }
+        if (remainder > 0.0) return byPositions + single(bucket, remainder)
+
+        // Позиции дороже события (цену правили на экране позиции, событие не пересохраняли).
+        // Раньше разница уходила в запасную категорию со знаком минус: категория становилась
+        // отрицательной, диаграмма скрывала её, а доли остальных превышали 100%, и журнал
+        // «Владения» (он отбрасывает неположительные суммы) расходился с «Общей». Теперь
+        // лишнее снимается сначала с запасной категории, остаток — пропорционально с прочих;
+        // итог по-прежнему равен partsCost, и ни одна категория не уходит в минус
+        if (partsCost <= 0.0) return EventCostSplit.EMPTY
+        val fromBucket = minOf(byPositions[bucket], -remainder)
+        val reduced = byPositions + single(bucket, -fromBucket)
+        val deficit = -remainder - fromBucket
+        if (deficit <= 0.0) return reduced
+        val scale = partsCost / reduced.total
+        return EventCostSplit(
+            scheduledService = reduced.scheduledService * scale,
+            repair = reduced.repair * scale,
+            modification = reduced.modification * scale
+        )
+    }
+
+    private operator fun EventCostSplit.get(type: MaintenanceType): Double = when (type) {
+        MaintenanceType.SCHEDULED_SERVICE -> scheduledService
+        MaintenanceType.REPAIR -> repair
+        MaintenanceType.MODIFICATION -> modification
+    }
+
+    private fun single(type: MaintenanceType, amount: Double): EventCostSplit = when (type) {
+        MaintenanceType.SCHEDULED_SERVICE -> EventCostSplit(scheduledService = amount)
+        MaintenanceType.REPAIR -> EventCostSplit(repair = amount)
+        MaintenanceType.MODIFICATION -> EventCostSplit(modification = amount)
     }
 }

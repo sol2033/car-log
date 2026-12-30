@@ -2,18 +2,31 @@ package com.carlog.presentation.components
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.carlog.R
+import com.carlog.util.formatCurrency
 import com.carlog.data.repository.ConsumableDeletePlan
 import com.carlog.util.formatNumber
 import java.text.SimpleDateFormat
@@ -21,7 +34,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Удаление ТО или расходника, после которого категории могут остаться без текущей установки.
+ * Удаление ТО, ДТП или расходника, после которого категории могут остаться без текущей установки.
  *
  * Пока план удаления считается, диалог не показывается (это доли секунды). Если возвращать
  * некого — обычное подтверждение. Иначе пользователь видит, сколько расходников удалится
@@ -31,7 +44,10 @@ import java.util.Locale
  * @param message основной текст подтверждения («Удалить …?»)
  * @param removedNote строка о расходниках, уходящих вместе с записью (null — не показывать)
  * @param loadPlan расчёт плана удаления; вызывается один раз при открытии диалога
- * @param onDelete удалить; аргумент — вернуть ли предыдущие расходники
+ * Если у события есть запчасти, диалог спрашивает, удалить ли их вместе с ним. По умолчанию
+ * они остаются: удаление необратимо, поэтому соглашаться на него надо явно.
+ *
+ * @param onDelete удалить; аргументы — вернуть ли предыдущие расходники, удалить ли запчасти
  */
 @Composable
 fun ConsumableDeleteDialog(
@@ -39,11 +55,12 @@ fun ConsumableDeleteDialog(
     message: String,
     removedNote: ((count: Int) -> String?)? = null,
     loadPlan: suspend () -> ConsumableDeletePlan,
-    onDelete: (restorePredecessors: Boolean) -> Unit,
+    onDelete: (restorePredecessors: Boolean, deleteParts: Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
     val plan by produceState<ConsumableDeletePlan?>(initialValue = null) { value = loadPlan() }
     val current = plan ?: return
+    var deleteParts by rememberSaveable { mutableStateOf(false) }
     val dateFormat = remember { SimpleDateFormat("dd.MM.yyyy", Locale.getDefault()) }
 
     val note = removedNote?.invoke(current.removedCount)
@@ -58,7 +75,7 @@ fun ConsumableDeleteDialog(
                 append(
                     stringResource(
                         R.string.restore_predecessor_item,
-                        item.removed.category,
+                        storedLabel(item.removed.category),
                         formatNumber(item.predecessor.installationMileage),
                         dateFormat.format(Date(item.predecessor.installationDate))
                     )
@@ -72,10 +89,44 @@ fun ConsumableDeleteDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
-        text = { Text(text) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(text)
+                if (current.parts.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .toggleable(
+                                value = deleteParts,
+                                role = Role.Checkbox,
+                                onValueChange = { deleteParts = it }
+                            ),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(checked = deleteParts, onCheckedChange = null)
+                        Text(
+                            text = stringResource(
+                                R.string.delete_event_parts,
+                                current.parts.size,
+                                formatCurrency(current.parts.sumOf { it.price })
+                            ),
+                            modifier = Modifier.padding(start = 12.dp)
+                        )
+                    }
+                    Text(
+                        text = stringResource(R.string.delete_event_parts_note),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        },
         confirmButton = {
             if (current.restorable.isEmpty()) {
-                TextButton(onClick = { onDelete(false); onDismiss() }) {
+                TextButton(onClick = { onDelete(false, deleteParts); onDismiss() }) {
                     Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
                 }
             } else {
@@ -84,10 +135,10 @@ fun ConsumableDeleteDialog(
                     horizontalAlignment = Alignment.End,
                     verticalArrangement = Arrangement.spacedBy(0.dp)
                 ) {
-                    TextButton(onClick = { onDelete(true); onDismiss() }) {
+                    TextButton(onClick = { onDelete(true, deleteParts); onDismiss() }) {
                         Text(stringResource(R.string.restore_predecessors_yes), color = MaterialTheme.colorScheme.error)
                     }
-                    TextButton(onClick = { onDelete(false); onDismiss() }) {
+                    TextButton(onClick = { onDelete(false, deleteParts); onDismiss() }) {
                         Text(stringResource(R.string.restore_predecessors_no), color = MaterialTheme.colorScheme.error)
                     }
                     TextButton(onClick = onDismiss) {

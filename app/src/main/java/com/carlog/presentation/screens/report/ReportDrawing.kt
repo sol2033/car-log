@@ -1,5 +1,6 @@
 package com.carlog.presentation.screens.report
 
+import com.carlog.presentation.screens.statistics.charts.pieShareText
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -105,9 +106,9 @@ internal class ReportChartPainter {
         val legendX = left + PIE_DIAMETER + 24f
         val legendWidth = left + width - legendX
         val legendRows = pie.slices.map { slice ->
-            val percent = slice.value / total * 100
+            val share = pieShareText((slice.value / total).toFloat())
             ReportPaints.layout(
-                "${slice.label} — ${slice.formatted} (${"%.1f".format(percent)}%)",
+                "${slice.label} — ${slice.formatted} ($share)",
                 legendPaint,
                 legendWidth - 16f
             )

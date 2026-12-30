@@ -1,7 +1,9 @@
 package com.carlog.data.repository
 
+import com.carlog.data.local.dao.AccidentDao
 import com.carlog.data.local.dao.BreakdownDao
 import com.carlog.data.local.dao.ConsumableDao
+import com.carlog.data.local.dao.PartDao
 import com.carlog.domain.model.Breakdown
 import com.carlog.domain.model.Consumable
 import io.mockk.coVerify
@@ -22,6 +24,8 @@ class DeleteRestorePredecessorTest {
 
     private val consumableDao = mockk<ConsumableDao>(relaxed = true)
     private val breakdownDao = mockk<BreakdownDao>(relaxed = true)
+    private val partDao = mockk<PartDao>(relaxed = true)
+    private val accidentDao = mockk<AccidentDao>(relaxed = true)
 
     private fun consumable(
         id: Long,
@@ -49,11 +53,14 @@ class DeleteRestorePredecessorTest {
 
     init {
         every { consumableDao.getConsumablesByCarId(1) } returns flowOf(listOf(oldOil, newOil))
+        every { breakdownDao.getBreakdownsByCarId(1) } returns flowOf(listOf(maintenance))
+        every { partDao.getPartsByCarId(1) } returns flowOf(emptyList())
+        every { accidentDao.getAccidentsByCarId(1) } returns flowOf(emptyList())
     }
 
     @Test
     fun `план удаления ТО называет число расходников и кого можно вернуть`() = runTest {
-        val plan = BreakdownRepository(breakdownDao, consumableDao, ImmediateTransaction).deletePlan(maintenance)
+        val plan = BreakdownRepository(breakdownDao, consumableDao, partDao, accidentDao, ImmediateTransaction).deletePlan(maintenance)
 
         assertEquals(1, plan.removedCount)
         assertEquals(listOf(1L), plan.restorable.map { it.predecessor.id })
@@ -61,7 +68,7 @@ class DeleteRestorePredecessorTest {
 
     @Test
     fun `удаление ТО с возвратом делает предыдущее масло текущим`() = runTest {
-        BreakdownRepository(breakdownDao, consumableDao, ImmediateTransaction).deleteBreakdown(maintenance, restorePredecessors = true)
+        BreakdownRepository(breakdownDao, consumableDao, partDao, accidentDao, ImmediateTransaction).deleteBreakdown(maintenance, restorePredecessors = true)
 
         coVerify { consumableDao.deleteConsumablesByIds(listOf(2L)) }
         coVerify {
@@ -74,7 +81,7 @@ class DeleteRestorePredecessorTest {
 
     @Test
     fun `удаление ТО без возврата оставляет категорию пустой`() = runTest {
-        BreakdownRepository(breakdownDao, consumableDao, ImmediateTransaction).deleteBreakdown(maintenance, restorePredecessors = false)
+        BreakdownRepository(breakdownDao, consumableDao, partDao, accidentDao, ImmediateTransaction).deleteBreakdown(maintenance, restorePredecessors = false)
 
         coVerify { consumableDao.deleteConsumablesByIds(listOf(2L)) }
         coVerify(exactly = 0) { consumableDao.updateConsumable(any()) }
@@ -82,7 +89,7 @@ class DeleteRestorePredecessorTest {
 
     @Test
     fun `удаление расходника с его экрана с возвратом`() = runTest {
-        ConsumableRepository(consumableDao).deleteConsumable(newOil, restorePredecessor = true)
+        ConsumableRepository(consumableDao, breakdownDao, partDao, mockk(relaxed = true), ImmediateTransaction).deleteConsumable(newOil, restorePredecessor = true)
 
         coVerify { consumableDao.deleteConsumable(newOil) }
         coVerify { consumableDao.updateConsumable(match { it.id == 1L && it.isActive }) }
@@ -90,7 +97,7 @@ class DeleteRestorePredecessorTest {
 
     @Test
     fun `удаление расходника без возврата`() = runTest {
-        ConsumableRepository(consumableDao).deleteConsumable(newOil, restorePredecessor = false)
+        ConsumableRepository(consumableDao, breakdownDao, partDao, mockk(relaxed = true), ImmediateTransaction).deleteConsumable(newOil, restorePredecessor = false)
 
         coVerify { consumableDao.deleteConsumable(newOil) }
         coVerify(exactly = 0) { consumableDao.updateConsumable(any()) }
@@ -106,7 +113,7 @@ class DeleteRestorePredecessorTest {
         }
 
         val result = runCatching {
-            BreakdownRepository(breakdownDao, consumableDao, failing)
+            BreakdownRepository(breakdownDao, consumableDao, partDao, accidentDao, failing)
                 .deleteBreakdown(maintenance.copy(photosPaths = listOf(photo.absolutePath)))
         }
 

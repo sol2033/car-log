@@ -5,6 +5,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
 import com.carlog.R
 
@@ -26,6 +30,9 @@ fun ConfirmDeleteDialog(
     text: String? = null,
     confirmLabel: String = stringResource(R.string.delete)
 ) {
+    // Позиции форм удаляются по номеру в списке: второе касание уносило и следующую
+    var confirmed by remember { mutableStateOf(false) }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
@@ -33,6 +40,8 @@ fun ConfirmDeleteDialog(
         confirmButton = {
             TextButton(
                 onClick = {
+                    if (confirmed) return@TextButton
+                    confirmed = true
                     onConfirm()
                     onDismiss()
                 }

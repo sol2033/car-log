@@ -1,5 +1,11 @@
 package com.carlog.presentation.screens.fines
 
+import com.carlog.util.FormEdits
+import com.carlog.util.toMoneyInput
+import com.carlog.util.existingFiles
+import com.carlog.util.restoredDraft
+import com.carlog.util.keepDraft
+import com.carlog.util.DraftFields
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -9,12 +15,17 @@ import com.carlog.domain.model.Fine
 import com.carlog.domain.model.FineViolationTypes
 import com.carlog.presentation.components.orphanPhotosToDelete
 import com.carlog.util.FileHelper
+import com.carlog.util.FormSave
+import com.carlog.util.DateUtils
 import com.carlog.util.FineStatus
 import com.carlog.util.toDecimalOrNull
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import com.carlog.R
+import com.carlog.util.UiText
+import com.carlog.util.toUiText
 
 /**
  * Форма добавления/редактирования штрафа.
@@ -80,24 +91,24 @@ class AddFineViewModel @Inject constructor(
     val notes: StateFlow<String> = _notes.asStateFlow()
 
     /**
-     * Все вложения, выбранные в этот заход: файл копируется в хранилище сразу при выборе,
+     * Все вложения, прошедшие через экран, — и самой записи, и выбранные в этот заход: файл копируется в хранилище сразу при выборе,
      * поэтому уход без сохранения обязан их подчистить (см. [orphanPhotosToDelete]).
      */
     private val touchedPhotos = mutableSetOf<String>()
 
     // === Валидация ===
 
-    private val _amountError = MutableStateFlow<String?>(null)
-    val amountError: StateFlow<String?> = _amountError.asStateFlow()
+    private val _amountError = MutableStateFlow<UiText?>(null)
+    val amountError: StateFlow<UiText?> = _amountError.asStateFlow()
 
-    private val _customViolationError = MutableStateFlow<String?>(null)
-    val customViolationError: StateFlow<String?> = _customViolationError.asStateFlow()
+    private val _customViolationError = MutableStateFlow<UiText?>(null)
+    val customViolationError: StateFlow<UiText?> = _customViolationError.asStateFlow()
 
-    private val _paidAmountError = MutableStateFlow<String?>(null)
-    val paidAmountError: StateFlow<String?> = _paidAmountError.asStateFlow()
+    private val _paidAmountError = MutableStateFlow<UiText?>(null)
+    val paidAmountError: StateFlow<UiText?> = _paidAmountError.asStateFlow()
 
-    private val _saveError = MutableStateFlow<String?>(null)
-    val saveError: StateFlow<String?> = _saveError.asStateFlow()
+    private val _saveError = MutableStateFlow<UiText?>(null)
+    val saveError: StateFlow<UiText?> = _saveError.asStateFlow()
 
     private val _saveSuccess = MutableStateFlow(false)
     val saveSuccess: StateFlow<Boolean> = _saveSuccess.asStateFlow()
@@ -110,8 +121,24 @@ class AddFineViewModel @Inject constructor(
     private val _isSaving = MutableStateFlow(false)
     val isSaving: StateFlow<Boolean> = _isSaving.asStateFlow()
 
+    private val draft = DraftFields()
+        .flows(
+            _original, _date, _amount, _violationType, _customViolation, _location, _decisionNumber, _issuer,
+            _discountUntil, _isPaid, _paidDate, _paidAmount, _photosPaths, _notes
+        )
+        .add({ HashSet(touchedPhotos) }, { touchedPhotos.addAll(it) })
+
+    /** Есть ли что терять при выходе из формы */
+    val edits: FormEdits
+
     init {
-        if (fineId != null) loadFine(fineId)
+        val restored = draft.restore(savedStateHandle.restoredDraft())
+        edits = savedStateHandle.keepDraft {
+            draft.snapshot().takeUnless { _isSaving.value || (isEditMode && _original.value == null) }
+        }
+        if (restored) _photosPaths.value = _photosPaths.value
+            .existingFiles(_original.value?.photosPaths.orEmpty())
+        if (fineId != null && !restored) loadFine(fineId)
     }
 
     private fun loadFine(id: Long) {
@@ -119,7 +146,7 @@ class AddFineViewModel @Inject constructor(
             fineRepository.getFineById(id).firstOrNull()?.let { loaded ->
                 _original.value = loaded
                 _date.value = loaded.date
-                _amount.value = loaded.amount.toString()
+                _amount.value = loaded.amount.toMoneyInput()
                 _violationType.value = loaded.violationType
                 _customViolation.value = loaded.customViolation ?: ""
                 _location.value = loaded.location ?: ""
@@ -128,8 +155,10 @@ class AddFineViewModel @Inject constructor(
                 _discountUntil.value = loaded.discountUntil
                 _isPaid.value = loaded.isPaid
                 _paidDate.value = loaded.paidDate
-                _paidAmount.value = loaded.paidAmount?.toString() ?: ""
+                _paidAmount.value = loaded.paidAmount?.toMoneyInput() ?: ""
                 _photosPaths.value = loaded.photosPaths ?: emptyList()
+                // Вложения самой записи тоже прошли через экран: убранное из неё удаляется
+                touchedPhotos.addAll(loaded.photosPaths.orEmpty())
                 _notes.value = loaded.notes ?: ""
             }
         }
@@ -142,7 +171,8 @@ class AddFineViewModel @Inject constructor(
      * держим стандартные 30 дней от постановления, иначе введённую дату не перетираем.
      */
     fun updateDate(newDate: Long) {
-        val wasDefault = _discountUntil.value == FineStatus.defaultDiscountUntil(_date.value)
+        // По дню, а не по моменту: у прежних записей срок хранится концом суток
+        val wasDefault = _discountUntil.value?.let(DateUtils::toLocalDate) == FineStatus.discountDeadline(_date.value)
         _date.value = newDate
         if (wasDefault) _discountUntil.value = FineStatus.defaultDiscountUntil(newDate)
     }
@@ -181,14 +211,15 @@ class AddFineViewModel @Inject constructor(
         _discountUntil.value = value
     }
 
-    /** Отметка об оплате: дату проставляем сегодняшней, чтобы не заставлять её выбирать */
+    /**
+     * Отметка об оплате: дату проставляем сегодняшней, чтобы не заставлять её выбирать. Снятая
+     * поля не стирает — их не видно, и сохранение их не берёт: случайный тап ничего не теряет.
+     */
     fun updateIsPaid(paid: Boolean) {
         _isPaid.value = paid
         if (paid) {
             if (_paidDate.value == null) _paidDate.value = System.currentTimeMillis()
         } else {
-            _paidDate.value = null
-            _paidAmount.value = ""
             _paidAmountError.value = null
         }
     }
@@ -224,7 +255,7 @@ class AddFineViewModel @Inject constructor(
     fun saveFine() {
         if (_isSaving.value) return
         _isSaving.value = true
-        viewModelScope.launch {
+        formSave.launch(viewModelScope) {
             try {
                 _saveError.value = null
 
@@ -236,21 +267,24 @@ class AddFineViewModel @Inject constructor(
 
                 val amountValue = _amount.value.toDecimalOrNull()
                 if (_amount.value.isBlank()) {
-                    _amountError.value = "Обязательное поле"
+                    _amountError.value = UiText(R.string.error_required_field)
                     hasError = true
                 } else if (amountValue == null || amountValue < 0) {
-                    _amountError.value = "Введите корректную сумму"
+                    _amountError.value = UiText(R.string.error_valid_amount)
                     hasError = true
                 }
 
                 if (_violationType.value == FineViolationTypes.OTHER && _customViolation.value.isBlank()) {
-                    _customViolationError.value = "Укажите нарушение"
+                    _customViolationError.value = UiText(R.string.error_enter_violation)
                     hasError = true
                 }
 
                 val paidAmountValue = _paidAmount.value.toDecimalOrNull()
-                if (_paidAmount.value.isNotBlank() && paidAmountValue == null) {
-                    _paidAmountError.value = "Введите корректную сумму"
+                // Только когда поле видно: у неоплаченного штрафа оно скрыто и не сохраняется
+                if (_isPaid.value && _paidAmount.value.isNotBlank() &&
+                    (paidAmountValue == null || paidAmountValue < 0)
+                ) {
+                    _paidAmountError.value = UiText(R.string.error_valid_amount)
                     hasError = true
                 }
 
@@ -270,7 +304,7 @@ class AddFineViewModel @Inject constructor(
                             location = _location.value.ifBlank { null },
                             decisionNumber = _decisionNumber.value.ifBlank { null },
                             issuer = _issuer.value.ifBlank { null },
-                            discountUntil = _discountUntil.value,
+                            discountUntil = _discountUntil.value?.let(FineStatus::storedDeadline),
                             isPaid = _isPaid.value,
                             paidDate = if (_isPaid.value) _paidDate.value else null,
                             paidAmount = if (_isPaid.value) paidAmountValue else null,
@@ -291,7 +325,7 @@ class AddFineViewModel @Inject constructor(
                             location = _location.value.ifBlank { null },
                             decisionNumber = _decisionNumber.value.ifBlank { null },
                             issuer = _issuer.value.ifBlank { null },
-                            discountUntil = _discountUntil.value,
+                            discountUntil = _discountUntil.value?.let(FineStatus::storedDeadline),
                             isPaid = _isPaid.value,
                             paidDate = if (_isPaid.value) _paidDate.value else null,
                             paidAmount = if (_isPaid.value) paidAmountValue else null,
@@ -310,20 +344,27 @@ class AddFineViewModel @Inject constructor(
                 dataChangeNotifier.notifyDataChanged()
                 _saveSuccess.value = true
             } catch (e: Exception) {
-                _saveError.value = e.message ?: "Не удалось сохранить штраф"
+                _saveError.value = e.toUiText(R.string.error_save_failed)
             } finally {
                 if (!_saveSuccess.value) _isSaving.value = false
             }
         }
     }
 
-    override fun onCleared() {
+    /** Сохранение доводится до конца и после ухода с экрана — см. [FormSave] */
+    private val formSave = FormSave { deleteUnsavedFiles() }
+
+    private fun deleteUnsavedFiles() {
         // Ушли без сохранения — всё выбранное в этот заход осиротело
         if (!_saveSuccess.value) {
             FileHelper.deleteFiles(
                 orphanPhotosToDelete(touchedPhotos, _original.value?.photosPaths.orEmpty().toSet())
             )
         }
+    }
+
+    override fun onCleared() {
+        formSave.onCleared()
         super.onCleared()
     }
 }

@@ -43,6 +43,6 @@ data class CarValuation(
     val notes: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
-) {
+) : java.io.Serializable {
     val hasMarketRange: Boolean get() = marketMin != null && marketMax != null
 }

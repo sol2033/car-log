@@ -1,5 +1,6 @@
 package com.carlog.presentation.screens.report
 
+import com.carlog.util.StoredValues
 import com.carlog.R
 import com.carlog.data.preferences.Currency
 import com.carlog.domain.model.Accident
@@ -7,6 +8,7 @@ import com.carlog.domain.model.Breakdown
 import com.carlog.domain.model.Car
 import com.carlog.domain.model.CarDocument
 import com.carlog.domain.model.Consumable
+import com.carlog.domain.model.DocumentTypes
 import com.carlog.domain.model.Fine
 import com.carlog.domain.model.FineViolationTypes
 import com.carlog.domain.model.MileageFilter
@@ -36,8 +38,11 @@ import java.time.LocalDate
 class ReportComposerTest {
 
     /** Строка ресурса — её id и аргументы: так видно, какая строка и с чем подставлена */
+    private val storedById = StoredValues.labels.entries.associate { (value, id) -> id to value }
+
     private val strings = ReportStrings { id, args ->
-        if (args.isEmpty()) "#$id" else "#$id(${args.joinToString("|")})"
+        // Значения из базы (категории, топливо) — их русским текстом: он и есть подпись
+        storedById[id] ?: if (args.isEmpty()) "#$id" else "#$id(${args.joinToString("|")})"
     }
 
     private val today = LocalDate.of(2026, 10, 17)
@@ -142,6 +147,66 @@ class ReportComposerTest {
 
     private fun money(value: Double) = formatCurrency(value, Currency.RUB)
 
+    /** BUG-135: средний пробег без даты покупки — выдумка, экран статистики его не показывает */
+    /** BUG-267: просроченный полис значился «Действует»; у налога хранится дата начисления — он не истекает */
+    @Test
+    fun `статус документа в отчёте — по сроку`() {
+        fun doc(id: Long, type: String, until: LocalDate, active: Boolean = true) = CarDocument(
+            id = id, carId = 1, type = type, startDate = at(today.minusYears(1)), expiryDate = at(until), isActive = active
+        )
+        val report = compose(
+            source(
+                documents = listOf(
+                    doc(1, DocumentTypes.OSAGO, today), doc(2, DocumentTypes.KASKO, today.minusDays(1)),
+                    doc(3, DocumentTypes.VEHICLE_TAX, today.minusDays(1)), doc(4, DocumentTypes.OSAGO, today.minusDays(9), active = false)
+                )
+            ),
+            ReportOptions(sections = setOf(ReportSection.LIST_DOCUMENTS))
+        )
+        assertEquals(
+            listOf(
+                R.string.report_document_active, R.string.report_document_expired,
+                R.string.report_document_active, R.string.report_document_archived
+            ).map { "#$it" },
+            report.blocks.filterIsInstance<ReportBlock.Table>().single().rows.map { it.last() }
+        )
+    }
+
+    /** BUG-275: у электромобиля в отчёте был «Пробег на баке» */
+    @Test
+    fun `запас хода электромобиля в отчёте — на заряде, а не на баке`() {
+        fun charge(id: Long, day: Int, mileage: Int) = Refueling(
+            id = id, carId = 1, date = at(LocalDate.of(2025, 5, day)), mileage = mileage, liters = 40.0,
+            fuelType = "Электричество", totalCost = 400.0, isFullTank = true
+        )
+        val electric = car.copy(fuelType = "Электро", tankVolume = 60.0)
+        val report = compose(
+            source(refuelings = listOf(charge(1, 1, 80_000), charge(2, 5, 80_250), charge(3, 9, 80_500))).copy(car = electric),
+            ReportOptions(sections = setOf(ReportSection.STATS_FUEL))
+        )
+        val labels = report.blocks.filterIsInstance<ReportBlock.KeyValues>().flatMap { it.rows }.map { it.first }
+        assertTrue("$labels", "#${R.string.fuel_range_battery}" in labels)
+        assertFalse("$labels", "#${R.string.report_fuel_range}" in labels)
+    }
+
+    @Test
+    fun `без даты покупки среднего пробега в отчёте нет`() {
+        fun rows(source: StatisticsSource) = compose(source, ReportOptions(sections = setOf(ReportSection.STATS_GENERAL)))
+            .blocks.filterIsInstance<ReportBlock.KeyValues>().flatMap { it.rows }.toMap()
+        val journal = source(consumables = listOf(consumable(1, null, 500.0)))
+        val known = rows(journal)
+        val unknown = rows(journal.copy(car = car.copy(purchaseDate = null)))
+
+        assertTrue("#${R.string.report_km_per_month}" in known)
+        assertEquals("#${R.string.stats_no_purchase_date}", unknown["#${R.string.report_km_per_day}"])
+        assertFalse("#${R.string.report_km_per_month}" in unknown)
+        // BUG-290: по одной записи расстояния нет, а стояло «0,00 ₽»
+        assertEquals("—", known["#${R.string.report_cost_per_km}"])
+        // BUG-276: куплена сегодня — среднего ещё нет, а стояло «0 км»
+        val boughtToday = rows(journal.copy(car = car.copy(purchaseDate = System.currentTimeMillis())))
+        assertEquals("—", boughtToday["#${R.string.report_km_per_day}"])
+    }
+
     @Test
     fun `в отчёт попадают только выбранные модули и в постоянном порядке`() {
         val doc = compose(
@@ -198,6 +263,21 @@ class ReportComposerTest {
         val mixedNotes = doc.blocks.filterIsInstance<ReportBlock.Note>()
             .count { it.text == "#${R.string.report_note_mixed_events}" }
         assertEquals(1, mixedNotes)
+    }
+
+    /** BUG-194: запись без галочки «в сервисе», но с сервисом и его ценой, печаталась «своими силами» */
+    @Test
+    fun `сервис в журнале виден и без галочки`() {
+        val base = event(1, LocalDate.of(2025, 5, 1), 80_000, partIds = listOf(10), partsCost = 3_000.0)
+        fun row(event: Breakdown) = compose(
+            source(breakdowns = listOf(event), parts = listOf(part(10, 3_000.0))),
+            ReportOptions(sections = setOf(ReportSection.LIST_REPAIRS))
+        ).tableOf(R.string.report_section_list_repairs)!!.rows[0][3].split("\n")
+
+        assertTrue("#${R.string.report_self}" in row(base))
+        assertTrue("СТО Мотор" in row(base.copy(serviceName = "СТО Мотор", serviceAddress = "")))
+        assertTrue("#${R.string.report_service}" in row(base.copy(serviceCost = 1_000.0, totalCost = 4_000.0)))
+        assertTrue("#${R.string.report_service}" in row(base.copy(isServiceMaintenance = true)))
     }
 
     @Test
@@ -418,6 +498,22 @@ class ReportComposerTest {
         assertEquals("#${R.string.report_overdue}(#${R.string.report_km_value}(500))", remaining)
     }
 
+    /** BUG-248: шины, переехавшие из расходников в «Колёса», пропадали из таблицы */
+    @Test
+    fun `шины на машине есть в текущих расходниках`() {
+        val item = com.carlog.presentation.screens.statistics.StatsFixtures.wheel(3, today, 1.0)
+            .copy(manufacturer = "Nokian", replacementIntervalMileage = 40_000)
+        val usage = com.carlog.domain.model.WheelUsage(1, 1, 3, fromDate = item.purchaseDate, fromMileage = car.currentMileage - 1_000)
+        val set = com.carlog.domain.model.WheelSet(1, 1, com.carlog.domain.model.WheelSeason.SUMMER, createdAt = 0, updatedAt = 0)
+        val doc = compose(
+            source().copy(wheels = com.carlog.domain.model.WheelData(listOf(set), listOf(item), listOf(usage))),
+            ReportOptions(sections = setOf(ReportSection.LIST_CONSUMABLES))
+        )
+        val row = doc.tableOf(R.string.report_section_list_consumables)!!.rows.single()
+        assertTrue(row[0], row[0].endsWith("Nokian"))
+        assertTrue(row[3], row[3].contains("39") && row[3].contains("000"))
+    }
+
     /** Цветов десять: одиннадцатая доля повторила бы цвет первой, поэтому хвост — «Прочее» */
     @Test
     fun `круговая больше десяти долей сворачивает хвост`() {
@@ -460,7 +556,7 @@ class ReportComposerTest {
             general = null, fuel = null, repairs = null, expenses = null, consumables = null,
             oil = OilConsumptionSummary(
                 intervals = emptyList(), overallPer1000Km = 0.25, overallIsApproximate = false,
-                overallUsesGuessedDipstick = false, current = null
+                overallUsesGuessedDipstick = false, unassignedTopUps = emptyList(), current = null
             )
         )
         val options = ReportOptions(sections = setOf(ReportSection.STATS_CONSUMABLES))
@@ -476,4 +572,37 @@ class ReportComposerTest {
     }
 
     // endregion
+
+    /** BUG-023: полис, который ещё не начался, был в журнале «за всё время», но не в сумме */
+    @Test
+    fun `журнал и статистика отрезают будущее по одной границе`() {
+        fun at(day: LocalDate) = DateUtils.startOfDayMillis(day) + 1
+        for (range in listOf(ReportRange.AllTime, ReportRange.Mileage(0, 100_000), ReportRange.Dates(today, today.plusDays(30)))) {
+            val query = range.toStatisticsQuery(today, false)
+            for (day in listOf(today.minusDays(1), today, today.plusDays(1), today.plusDays(30), today.plusDays(31))) {
+                assertEquals("$range $day", at(day) in query.startDate..query.endDate, range.contains(at(day), 50_000, today))
+            }
+        }
+    }
+
+    /** BUG-107 */
+    @Test
+    fun `литры заправки не округляются до десятых`() {
+        val refueling = Refueling(id = 1, carId = 1, date = at(LocalDate.of(2025, 5, 1)), mileage = 80_000,
+            liters = 41.325, fuelType = "АИ-95", totalCost = 2_000.0)
+        val table = compose(source(refuelings = listOf(refueling)), ReportOptions(sections = setOf(ReportSection.LIST_REFUELINGS)))
+            .tableOf(R.string.report_section_list_refuelings)!!
+        assertTrue("${table.rows[0]}", table.rows[0].any { it.contains(com.carlog.util.formatVolume(41.325)) })
+    }
+
+    /** BUG-107: старые записи */
+    @Test
+    fun `запчасть с типом ТО видна в журнале ТО`() {
+        val service = event(1, LocalDate.of(2025, 5, 1), 80_000, partIds = listOf(10, 11), partsCost = 3_500.0)
+        val parts = listOf(part(10, 3_000.0, type = "SCHEDULED_SERVICE"), part(11, 500.0))
+        val table = compose(source(breakdowns = listOf(service), parts = parts),
+            ReportOptions(sections = setOf(ReportSection.LIST_MAINTENANCE))).tableOf(R.string.report_section_list_maintenance)!!
+        assertTrue(table.rows[0][2].contains("Деталь 10"))
+        assertFalse("ремонтная — в журнале ремонтов", table.rows[0][2].contains("Деталь 11"))
+    }
 }

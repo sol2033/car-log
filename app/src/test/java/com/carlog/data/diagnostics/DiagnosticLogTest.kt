@@ -50,6 +50,28 @@ class DiagnosticRedactorTest {
         )
     }
 
+    /** BUG-084: имена файлов пользователя уходили разработчику вместе с журналом */
+    @Test
+    fun `имена и пути файлов пользователя вычищаются`() {
+        listOf(
+            "FileNotFoundException: /storage/emulated/0/Download/Договор Иванов.pdf: open failed: ENOENT" to
+                "FileNotFoundException: ***: open failed: ENOENT",
+            "IOException: Договор.pdf: broken" to "IOException: ***.pdf: broken",
+            "No content provider: content://com.android.providers/document/raw%3A%2FИванов.pdf" to
+                "No content provider: content://com.android.providers/***",
+            "main: X: /sdcard/Мои фото/a b.jpg / at java.io.File" to "main: X: *** / at java.io.File"
+        ).forEach { (raw, clean) -> assertEquals(clean, DiagnosticRedactor.redact(raw)) }
+    }
+
+    @Test
+    fun `имена, которые приложение придумало само, остаются`() {
+        listOf(
+            "/data/user/0/com.carlog/files/photos/IMG_1a-2b.jpg: open failed",
+            "CarLog_Backup_2026-12-23.zip: HTTP 503",
+            "at com.carlog.Foo(AddPartScreen.kt:218)"
+        ).forEach { assertEquals(it, DiagnosticRedactor.redact(it)) }
+    }
+
     @Test
     fun `обычный текст не портится`() {
         val text = "SocketTimeoutException: timeout | phase=UPLOAD host=uploader1g.disk.yandex.net"

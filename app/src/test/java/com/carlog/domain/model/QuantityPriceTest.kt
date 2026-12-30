@@ -119,4 +119,30 @@ class QuantityPriceTest {
         assertFalse(ConsumableFormRules.supportsQuantity(""))
         assertTrue(ConsumableFormRules.supportsQuantity(ConsumableCategories.OTHER))
     }
+
+    /** BUG-038: 1 000 на 3 штуки после «за штуку» превращалось в 999,99 */
+    @Test
+    fun `переключение на цену за штуку не теряет копейку`() {
+        val perUnit = QuantityPriceInput(3, "1000", PriceMode.TOTAL).withMode(PriceMode.PER_UNIT)
+        assertEquals(1_000.0, perUnit.total!!, 0.0001)
+        assertEquals("то же количество и та же цена сумму не сбрасывают", 1_000.0,
+            perUnit.withQuantity(3).withPrice(perUnit.price).total!!, 0.0001)
+        assertEquals(1_000.0, perUnit.withMode(PriceMode.TOTAL).total!!, 0.0001)
+    }
+
+    @Test
+    fun `после правки цены или количества сумма считается заново`() {
+        val perUnit = QuantityPriceInput(3, "1000", PriceMode.TOTAL).withMode(PriceMode.PER_UNIT)
+        assertEquals(1_200.0, perUnit.withPrice("400").total!!, 0.0001)
+        assertEquals(666.66, perUnit.withQuantity(2).total!!, 0.0001)
+        assertNull(perUnit.withPrice("").total)
+    }
+
+    /** BUG-086: у новой позиции вторая штука сумму удваивала, а у сохранённой — нет */
+    @Test
+    fun `вторая штука удваивает сумму и у сохранённой позиции`() {
+        val saved = QuantityPriceInput.fromSaved(total = 1_500.0, quantity = 1)
+        assertEquals(1_500.0, saved.total!!, 0.001)
+        assertEquals(3_000.0, saved.withQuantity(2).total!!, 0.001)
+    }
 }

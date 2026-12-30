@@ -1,5 +1,7 @@
 package com.carlog.presentation.screens.fines
 
+import com.carlog.presentation.components.ActionErrors
+import com.carlog.R
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.carlog.data.backup.DataChangeNotifier
@@ -25,6 +27,9 @@ class TollPaymentsViewModel @Inject constructor(
     private val dataChangeNotifier: DataChangeNotifier
 ) : ViewModel() {
 
+    /** Сбои действий, у которых нет своей формы */
+    val actionErrors = ActionErrors()
+
     private val _carId = MutableStateFlow<Long?>(null)
 
     /** null — данные ещё не пришли: без этого вкладка на миг показывала «Оплат пока нет» */
@@ -42,7 +47,7 @@ class TollPaymentsViewModel @Inject constructor(
     }
 
     fun deleteTollPayment(payment: TollPayment) {
-        viewModelScope.launch {
+        actionErrors.launch(viewModelScope, R.string.error_deleting) {
             tollPaymentRepository.deleteTollPayment(payment)
             dataChangeNotifier.notifyDataChanged()
         }

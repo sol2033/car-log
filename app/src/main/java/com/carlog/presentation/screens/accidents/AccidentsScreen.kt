@@ -1,5 +1,9 @@
 package com.carlog.presentation.screens.accidents
 
+import androidx.compose.ui.text.style.TextOverflow
+import com.carlog.presentation.components.ListWithFabPadding
+import com.carlog.presentation.components.severityLabel
+import com.carlog.domain.model.AccidentSeverity
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -15,9 +19,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.carlog.R
+import com.carlog.util.formatNumber
+import com.carlog.util.formatCurrency
+import com.carlog.presentation.components.ActionErrorToast
+import com.carlog.data.repository.ConsumableDeletePlan
 import com.carlog.domain.model.Accident
+import com.carlog.presentation.components.ConsumableDeleteDialog
 import java.text.SimpleDateFormat
 import java.util.*
+import com.carlog.presentation.components.text
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -28,6 +38,7 @@ fun AccidentsScreen(
     onNavigateToAccidentDetail: (Long, Long) -> Unit,
     viewModel: AccidentsViewModel = hiltViewModel()
 ) {
+    ActionErrorToast(viewModel.actionErrors)
     val uiState by viewModel.uiState.collectAsState()
     
     Scaffold(
@@ -66,7 +77,7 @@ fun AccidentsScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = uiState.error ?: "Ошибка",
+                        text = uiState.error?.text() ?: stringResource(R.string.stats_error),
                         color = MaterialTheme.colorScheme.error
                     )
                 }
@@ -89,8 +100,13 @@ fun AccidentsScreen(
                             tint = MaterialTheme.colorScheme.outline
                         )
                         Text(
-                            text = "Нет записей о ДТП",
+                            text = stringResource(R.string.accidents_empty),
                             style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.outline
+                        )
+                        Text(
+                            text = stringResource(R.string.tap_plus_to_add),
+                            style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.outline
                         )
                     }
@@ -101,7 +117,7 @@ fun AccidentsScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(paddingValues),
-                    contentPadding = PaddingValues(16.dp),
+                    contentPadding = ListWithFabPadding,
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     items(
@@ -111,7 +127,8 @@ fun AccidentsScreen(
                         AccidentCard(
                             accident = accident,
                             onAccidentClick = { onNavigateToAccidentDetail(carId, accident.id) },
-                            onDeleteClick = { viewModel.deleteAccident(accident) }
+                            onDelete = { deleteParts -> viewModel.deleteAccident(accident, deleteParts) },
+                            loadDeletePlan = { viewModel.deletePlan(accident) }
                         )
                     }
                 }
@@ -124,7 +141,8 @@ fun AccidentsScreen(
 private fun AccidentCard(
     accident: Accident,
     onAccidentClick: () -> Unit,
-    onDeleteClick: () -> Unit
+    onDelete: (deleteParts: Boolean) -> Unit,
+    loadDeletePlan: suspend () -> ConsumableDeletePlan
 ) {
     var showDeleteDialog by remember { mutableStateOf(false) }
     
@@ -166,7 +184,7 @@ private fun AccidentCard(
                     }
                 )
                 Text(
-                    text = if (accident.isUserAtFault) "Я виновник" else "Я пострадавший",
+                    text = if (accident.isUserAtFault) stringResource(R.string.i_am_at_fault) else stringResource(R.string.i_am_victim),
                     style = MaterialTheme.typography.bodyMedium,
                     color = if (accident.isUserAtFault) {
                         MaterialTheme.colorScheme.error
@@ -208,7 +226,7 @@ private fun AccidentCard(
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    text = "${accident.mileage} км",
+                    text = stringResource(R.string.value_km, formatNumber(accident.mileage)),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -218,7 +236,8 @@ private fun AccidentCard(
             Text(
                 text = accident.damageDescription,
                 style = MaterialTheme.typography.bodyMedium,
-                maxLines = 2
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
             
             HorizontalDivider()
@@ -228,7 +247,7 @@ private fun AccidentCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                if (accident.repairCost != null) {
+                if ((accident.repairCost ?: 0.0) > 0) {
                     Column {
                         Text(
                             text = stringResource(R.string.maintenance_type_repair),
@@ -236,7 +255,7 @@ private fun AccidentCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = "₽%.2f".format(accident.repairCost),
+                            text = formatCurrency(accident.repairCost ?: 0.0),
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.error
@@ -251,18 +270,27 @@ private fun AccidentCard(
                 if (totalPayout > 0) {
                     Column(horizontalAlignment = Alignment.End) {
                         Text(
-                            text = "Выплаты",
+                            text = stringResource(R.string.report_col_payouts),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = "₽%.2f".format(totalPayout),
+                            text = formatCurrency(totalPayout),
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
                 }
+            }
+            
+            // Виноват сам и заплатил пострадавшему: без строки карточка выглядела бесплатной
+            accident.compensationPaid?.takeIf { it > 0 }?.let {
+                Text(
+                    text = stringResource(R.string.report_compensation, formatCurrency(it)),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error
+                )
             }
             
             // Кнопка удаления
@@ -273,7 +301,7 @@ private fun AccidentCard(
                 IconButton(onClick = { showDeleteDialog = true }) {
                     Icon(
                         imageVector = Icons.Default.Delete,
-                        contentDescription = "Удалить",
+                        contentDescription = stringResource(R.string.delete),
                         tint = MaterialTheme.colorScheme.error
                     )
                 }
@@ -282,32 +310,19 @@ private fun AccidentCard(
     }
     
     if (showDeleteDialog) {
-        AlertDialog(
-            onDismissRequest = { showDeleteDialog = false },
-            title = { Text(stringResource(R.string.delete_accident_title)) },
-            text = { Text(stringResource(R.string.delete_accident_confirmation)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onDeleteClick()
-                        showDeleteDialog = false
-                    }
-                ) {
-                    Text(stringResource(R.string.delete))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDeleteDialog = false }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            }
+        ConsumableDeleteDialog(
+            title = stringResource(R.string.delete_accident_title),
+            message = stringResource(R.string.delete_accident_confirmation),
+            loadPlan = loadDeletePlan,
+            onDelete = { _, deleteParts -> onDelete(deleteParts) },
+            onDismiss = { showDeleteDialog = false }
         )
     }
 }
 
 @Composable
 private fun SeverityChip(severity: String) {
-    val (color, icon) = when (severity) {
+    val (color, icon) = when (AccidentSeverity.normalize(severity)) {
         "Незначительная" -> Pair(MaterialTheme.colorScheme.primary, Icons.Default.Check)
         "Средняя" -> Pair(MaterialTheme.colorScheme.tertiary, Icons.Default.Info)
         "Серьезная" -> Pair(MaterialTheme.colorScheme.error, Icons.Default.Warning)
@@ -317,7 +332,7 @@ private fun SeverityChip(severity: String) {
     
     AssistChip(
         onClick = { },
-        label = { Text(severity) },
+        label = { Text(severityLabel(severity)) },
         leadingIcon = {
             Icon(
                 imageVector = icon,

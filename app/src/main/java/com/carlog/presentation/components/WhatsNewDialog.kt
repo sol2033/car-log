@@ -53,48 +53,12 @@ fun WhatsNewDialog(onDismiss: () -> Unit) {
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(
-                    item(
-                        stringResource(R.string.whats_new_ownership_title),
-                        stringResource(R.string.whats_new_ownership_body)
-                    ),
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                Text(
-                    item(
-                        stringResource(R.string.whats_new_market_title),
-                        stringResource(R.string.whats_new_market_body)
-                    ),
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                Text(
-                    item(
-                        stringResource(R.string.whats_new_customize_title),
-                        stringResource(R.string.whats_new_customize_body)
-                    ),
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                Text(
-                    item(
-                        stringResource(R.string.whats_new_reminders_title),
-                        stringResource(R.string.whats_new_reminders_body)
-                    ),
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                Text(
-                    item(
-                        stringResource(R.string.whats_new_restore_title),
-                        stringResource(R.string.whats_new_restore_body)
-                    ),
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                Text(
-                    item(
-                        stringResource(R.string.whats_new_fixes_title),
-                        stringResource(R.string.whats_new_fixes_body)
-                    ),
-                    style = MaterialTheme.typography.bodyMedium
-                )
+                WHATS_NEW.forEach { (title, body) ->
+                    Text(
+                        item(stringResource(title), stringResource(body)),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
             }
         },
         confirmButton = {
@@ -104,6 +68,16 @@ fun WhatsNewDialog(onDismiss: () -> Unit) {
         }
     )
 }
+
+/** Пункты окна по порядку: заголовок и текст. Меняются с каждой версией */
+private val WHATS_NEW = listOf(
+    R.string.whats_new_wheels_title to R.string.whats_new_wheels_body,
+    R.string.whats_new_additives_title to R.string.whats_new_additives_body,
+    R.string.whats_new_categories_title to R.string.whats_new_categories_body,
+    R.string.whats_new_intervals_title to R.string.whats_new_intervals_body,
+    R.string.whats_new_photos_title to R.string.whats_new_photos_body,
+    R.string.whats_new_fixes_title to R.string.whats_new_fixes_body
+)
 
 /** Полужирный заголовок пункта и продолжение в той же строке */
 private fun item(title: String, body: String?): AnnotatedString = buildAnnotatedString {

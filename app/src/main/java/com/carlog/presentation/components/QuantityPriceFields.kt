@@ -1,5 +1,6 @@
 package com.carlog.presentation.components
 
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -40,10 +41,14 @@ fun QuantityPriceFields(
     onValueChange: (QuantityPriceInput) -> Unit,
     priceLabel: String,
     modifier: Modifier = Modifier,
-    priceError: String? = null
+    priceError: String? = null,
+    // Количество задано заранее: шин и дисков в комплекте всегда четыре
+    fixedQuantity: Boolean = false,
+    // Цену можно не указывать — тогда у подписи нет звёздочки
+    optional: Boolean = false
 ) {
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        QuantityStepper(
+        if (!fixedQuantity) QuantityStepper(
             quantity = value.quantity,
             onQuantityChange = { onValueChange(value.withQuantity(it)) }
         )
@@ -79,11 +84,11 @@ fun QuantityPriceFields(
         OutlinedTextField(
             value = value.price,
             onValueChange = { onValueChange(value.withPrice(it)) },
-            label = { Text(label) },
+            label = { Text(if (optional) label.removeSuffix(" *") else label) },
             isError = priceError != null,
             supportingText = when {
                 priceError != null -> {
-                    { Text(priceError) }
+                    { ErrorText(priceError) }
                 }
                 hint != null -> {
                     { Text(hint) }
@@ -167,3 +172,9 @@ fun quantityPriceText(total: Double, quantity: Int): String =
     } else {
         formatCurrency(total)
     }
+
+/** Поля количества и цены переживают поворот экрана внутри окна */
+val QuantityPriceInputSaver = listSaver<QuantityPriceInput, Any?>(
+    save = { listOf(it.quantity, it.price, it.mode.name, it.exactTotal) },
+    restore = { QuantityPriceInput(it[0] as Int, it[1] as String, PriceMode.valueOf(it[2] as String), it[3] as Double?) }
+)

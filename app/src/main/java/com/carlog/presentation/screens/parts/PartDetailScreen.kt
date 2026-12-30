@@ -1,6 +1,8 @@
 package com.carlog.presentation.screens.parts
 
+import com.carlog.presentation.components.installationTypeLabel
 import com.carlog.util.PickerDates
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -16,6 +18,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
@@ -25,12 +28,21 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import coil.compose.AsyncImage
+import androidx.compose.ui.text.style.TextOverflow
+import com.carlog.presentation.screens.breakdowns.InfoRow
 import com.carlog.R
+import com.carlog.presentation.components.ConfirmDeleteDialog
+import com.carlog.presentation.components.EntryDialogProperties
+import com.carlog.presentation.components.rememberTapSource
+import com.carlog.util.formatNumber
+import com.carlog.util.formatCurrency
+import com.carlog.presentation.components.ActionErrorToast
 import com.carlog.presentation.components.quantityPriceText
 import com.carlog.presentation.components.AttachmentsRow
 import com.carlog.domain.model.Part
 import java.text.SimpleDateFormat
 import java.util.*
+import com.carlog.presentation.components.text
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -42,6 +54,7 @@ fun PartDetailScreen(
     onNavigateToAddPart: (Long) -> Unit,
     viewModel: PartDetailViewModel = hiltViewModel()
 ) {
+    ActionErrorToast(viewModel.actionErrors)
     val uiState by viewModel.uiState.collectAsState()
     val showDeleteDialog by viewModel.showDeleteDialog.collectAsState()
     val showMarkBrokenDialog by viewModel.showMarkBrokenDialog.collectAsState()
@@ -50,10 +63,12 @@ fun PartDetailScreen(
 
     // Дата и пробег поломки: заполняются в диалоге отметки и применяются после
     // подтверждения во втором диалоге (предлагать ли добавить новую запчасть)
-    var breakdownDateMillis by remember { mutableStateOf(System.currentTimeMillis()) }
-    var breakdownMileage by remember { mutableStateOf("") }
+    // Saveable: между двумя диалогами экран могут повернуть, и отметка ушла бы
+    // с сегодняшней датой, текущим пробегом и всеми штуками сразу
+    var breakdownDateMillis by rememberSaveable { mutableStateOf(System.currentTimeMillis()) }
+    var breakdownMileage by rememberSaveable { mutableStateOf("") }
     // Сколько штук позиции сломалось; null — все (как до 1.4.1)
-    var brokenCount by remember { mutableStateOf<Int?>(null) }
+    var brokenCount by rememberSaveable { mutableStateOf<Int?>(null) }
     LaunchedEffect(currentCarMileage) {
         if (breakdownMileage.isBlank() && currentCarMileage > 0) {
             breakdownMileage = currentCarMileage.toString()
@@ -65,7 +80,7 @@ fun PartDetailScreen(
             TopAppBar(
                 title = {
                     when (val state = uiState) {
-                        is PartDetailUiState.Success -> Text(state.part.name)
+                        is PartDetailUiState.Success -> Text(state.part.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         else -> Text(stringResource(R.string.part_screen_title))
                     }
                 },
@@ -102,7 +117,14 @@ fun PartDetailScreen(
                 PartDetailContent(
                     part = state.part,
                     currentCarMileage = currentCarMileage,
-                    onMarkAsBroken = { viewModel.showMarkBrokenDialog() },
+                    onMarkAsBroken = {
+                        // Каждый раз заново: оставались пробег, с которым открыли карточку,
+                        // и ввод, от которого в прошлый раз отказались
+                        breakdownDateMillis = System.currentTimeMillis()
+                        breakdownMileage = currentCarMileage.takeIf { it > 0 }?.toString().orEmpty()
+                        brokenCount = null
+                        viewModel.showMarkBrokenDialog()
+                    },
                     onToggleVisibility = { viewModel.toggleVisibility(state.part) },
                     modifier = Modifier
                         .fillMaxSize()
@@ -117,7 +139,7 @@ fun PartDetailScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = state.message,
+                        text = state.message.text(),
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.error
                     )
@@ -128,26 +150,11 @@ fun PartDetailScreen(
     
     if (showDeleteDialog && uiState is PartDetailUiState.Success) {
         val part = (uiState as PartDetailUiState.Success).part
-        AlertDialog(
-            onDismissRequest = { viewModel.dismissDeleteDialog() },
-            title = { Text(stringResource(R.string.delete_part_title)) },
-            text = { Text(stringResource(R.string.delete_part_message, part.name)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.deletePart(part) {
-                            onNavigateBack()
-                        }
-                    }
-                ) {
-                    Text(stringResource(R.string.delete))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { viewModel.dismissDeleteDialog() }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            }
+        ConfirmDeleteDialog(
+            title = stringResource(R.string.delete_part_title),
+            text = stringResource(R.string.delete_part_message, part.name),
+            onConfirm = { viewModel.deletePart(part) { onNavigateBack() } },
+            onDismiss = { viewModel.dismissDeleteDialog() }
         )
     }
     
@@ -156,12 +163,18 @@ fun PartDetailScreen(
         val part = (uiState as PartDetailUiState.Success).part
         val dateFormat = SimpleDateFormat("dd.MM.yyyy", Locale.getDefault())
         var showDatePicker by remember { mutableStateOf(false) }
+        // Сломаться раньше, чем поставлена, запчасть не может: ресурс вышел бы отрицательным
+        val belowInstall = breakdownMileage.toIntOrNull()?.let { it < part.installMileage } == true
 
         AlertDialog(
             onDismissRequest = { viewModel.dismissMarkBrokenDialog() },
+            properties = EntryDialogProperties,
             title = { Text(stringResource(R.string.mark_broken_title)) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
                     Text(stringResource(R.string.mark_broken_message, part.name))
 
                     OutlinedTextField(
@@ -169,6 +182,7 @@ fun PartDetailScreen(
                         onValueChange = {},
                         label = { Text(stringResource(R.string.breakdown_date_label)) },
                         readOnly = true,
+                        interactionSource = rememberTapSource { showDatePicker = true },
                         trailingIcon = {
                             IconButton(onClick = { showDatePicker = true }) {
                                 Icon(
@@ -186,6 +200,10 @@ fun PartDetailScreen(
                             breakdownMileage = input.filter { it.isDigit() }
                         },
                         label = { Text(stringResource(R.string.breakdown_mileage_label)) },
+                        isError = belowInstall,
+                        supportingText = if (belowInstall) {
+                            { Text(stringResource(R.string.breakdown_mileage_below_install, part.installMileage)) }
+                        } else null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -203,7 +221,7 @@ fun PartDetailScreen(
                         viewModel.dismissMarkBrokenDialog()
                         viewModel.showReplacePartDialog()
                     },
-                    enabled = breakdownMileage.toIntOrNull()?.let { it > 0 } == true
+                    enabled = breakdownMileage.toIntOrNull()?.let { it > 0 } == true && !belowInstall
                 ) {
                     Text(stringResource(R.string.yes))
                 }
@@ -241,27 +259,31 @@ fun PartDetailScreen(
     // Диалог предложения добавить новую запчасть
     if (showReplacePartDialog && uiState is PartDetailUiState.Success) {
         val part = (uiState as PartDetailUiState.Success).part
+        // Ответ один: второе касание, успевшее до закрытия окна, делило бы позицию ещё раз
+        fun markBroken(onMarked: () -> Unit = {}) {
+            if (!viewModel.showReplacePartDialog.value) return
+            viewModel.dismissReplacePartDialog()
+            viewModel.markPartAsBroken(
+                part, breakdownDateMillis, breakdownMileage.toIntOrNull() ?: currentCarMileage,
+                brokenCount ?: part.quantity, onMarked
+            )
+        }
         AlertDialog(
-            onDismissRequest = { viewModel.dismissReplacePartDialog() },
+            // Поломку уже подтвердили в прошлом окне, здесь вопрос только о новой запчасти:
+            // «Назад» или нажатие мимо окна отметку терять не должны
+            onDismissRequest = { markBroken() },
             title = { Text(stringResource(R.string.add_new_part_title)) },
             text = { Text(stringResource(R.string.add_new_part_message, part.name)) },
             confirmButton = {
                 TextButton(
-                    onClick = {
-                        viewModel.dismissReplacePartDialog()
-                        viewModel.markPartAsBroken(part, breakdownDateMillis, breakdownMileage.toIntOrNull() ?: currentCarMileage, brokenCount ?: part.quantity)
-                        onNavigateToAddPart(carId)
-                    }
+                    onClick = { markBroken { onNavigateToAddPart(carId) } }
                 ) {
                     Text(stringResource(R.string.yes_add))
                 }
             },
             dismissButton = {
                 TextButton(
-                    onClick = {
-                        viewModel.dismissReplacePartDialog()
-                        viewModel.markPartAsBroken(part, breakdownDateMillis, breakdownMileage.toIntOrNull() ?: currentCarMileage, brokenCount ?: part.quantity)
-                    }
+                    onClick = { markBroken() }
                 ) {
                     Text(stringResource(R.string.no_dont_add))
                 }
@@ -309,6 +331,7 @@ private fun PartDetailContent(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clickable { onToggleVisibility() }
                     .padding(horizontal = 16.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -347,7 +370,7 @@ private fun PartDetailContent(
                 modifier = Modifier.padding(16.dp)
             ) {
                 Text(
-                    text = if (part.isBroken) "Сломана" else "Активна",
+                    text = if (part.isBroken) stringResource(R.string.part_broken) else stringResource(R.string.part_active),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = if (part.isBroken) {
@@ -368,15 +391,15 @@ private fun PartDetailContent(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = "Основная информация",
+                    text = stringResource(R.string.basic_information),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary
                 )
                 
-                InfoRow(label = "Название", value = part.name)
-                part.manufacturer?.let { InfoRow(label = "Производитель", value = it) }
-                part.partNumber?.let { InfoRow(label = "Артикул", value = it) }
+                InfoRow(label = stringResource(R.string.name_label), value = part.name)
+                part.manufacturer?.let { InfoRow(label = stringResource(R.string.manufacturer), value = it) }
+                part.partNumber?.let { InfoRow(label = stringResource(R.string.article_number), value = it) }
             }
         }
         
@@ -389,15 +412,15 @@ private fun PartDetailContent(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = "Информация об установке",
+                    text = stringResource(R.string.installation_info_title),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary
                 )
                 
-                InfoRow(label = "Дата установки", value = formatDate(part.installDate))
-                InfoRow(label = "Пробег при установке", value = "${part.installMileage} км")
-                InfoRow(label = "Способ установки", value = part.installationType)
+                InfoRow(label = stringResource(R.string.installed_on), value = formatDate(part.installDate))
+                InfoRow(label = stringResource(R.string.install_mileage_detail), value = stringResource(R.string.value_km, formatNumber(part.installMileage)))
+                InfoRow(label = stringResource(R.string.installation_type), value = installationTypeLabel(part.installationType))
                 
                 // Выделение если запчасть установлена из-за ДТП
                 if (part.installationType == "ДТП") {
@@ -420,7 +443,7 @@ private fun PartDetailContent(
                                 tint = MaterialTheme.colorScheme.onTertiaryContainer
                             )
                             Text(
-                                text = "Запчасть установлена после ДТП",
+                                text = stringResource(R.string.part_installed_after_accident),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onTertiaryContainer,
                                 fontWeight = FontWeight.Bold
@@ -436,7 +459,7 @@ private fun PartDetailContent(
                 val mileageDriven = part.mileageDriven
                     ?: (currentCarMileage - part.installMileage).takeIf { !part.isBroken && it > 0 }
                 if (mileageDriven != null) {
-                    InfoRow(label = "Проехала запчасть", value = "$mileageDriven км")
+                    InfoRow(label = stringResource(R.string.part_mileage_driven_label), value = stringResource(R.string.value_km, formatNumber(mileageDriven)))
                 }
             }
         }
@@ -454,21 +477,21 @@ private fun PartDetailContent(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        text = "Информация о поломке",
+                        text = stringResource(R.string.breakdown_info_title),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onErrorContainer
                     )
                     
                     InfoRow(
-                        label = "Дата поломки",
+                        label = stringResource(R.string.breakdown_date_detail),
                         value = formatDate(part.breakdownDate),
                         labelColor = MaterialTheme.colorScheme.onErrorContainer,
                         valueColor = MaterialTheme.colorScheme.onErrorContainer
                     )
                     InfoRow(
-                        label = "Пробег при поломке",
-                        value = "${part.breakdownMileage} км",
+                        label = stringResource(R.string.breakdown_mileage_detail),
+                        value = stringResource(R.string.value_km, formatNumber(part.breakdownMileage)),
                         labelColor = MaterialTheme.colorScheme.onErrorContainer,
                         valueColor = MaterialTheme.colorScheme.onErrorContainer
                     )
@@ -485,23 +508,23 @@ private fun PartDetailContent(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = "Стоимость",
+                    text = stringResource(R.string.cost_title),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary
                 )
                 
-                InfoRow(label = "Цена запчасти", value = quantityPriceText(part.price, part.quantity))
+                InfoRow(label = stringResource(R.string.part_price_label), value = quantityPriceText(part.price, part.quantity))
                 part.servicePrice?.let {
-                    InfoRow(label = "Стоимость работы", value = "₽%.2f".format(it))
+                    InfoRow(label = stringResource(R.string.service_cost_detail), value = formatCurrency(it))
                 }
                 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                 
                 val totalCost = part.price + (part.servicePrice ?: 0.0)
                 InfoRow(
-                    label = "Общая стоимость",
-                    value = "₽%.2f".format(totalCost),
+                    label = stringResource(R.string.total_cost),
+                    value = formatCurrency(totalCost),
                     labelStyle = MaterialTheme.typography.titleSmall,
                     valueStyle = MaterialTheme.typography.titleMedium
                 )
@@ -521,7 +544,7 @@ private fun PartDetailContent(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        text = "Информация о сервисе",
+                        text = stringResource(R.string.service_info_title),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSecondaryContainer
@@ -529,7 +552,7 @@ private fun PartDetailContent(
                     
                     part.serviceName?.let {
                         InfoRow(
-                            label = "Название",
+                            label = stringResource(R.string.name_label),
                             value = it,
                             labelColor = MaterialTheme.colorScheme.onSecondaryContainer,
                             valueColor = MaterialTheme.colorScheme.onSecondaryContainer
@@ -537,7 +560,7 @@ private fun PartDetailContent(
                     }
                     part.serviceAddress?.let {
                         InfoRow(
-                            label = "Адрес",
+                            label = stringResource(R.string.address_label),
                             value = it,
                             labelColor = MaterialTheme.colorScheme.onSecondaryContainer,
                             valueColor = MaterialTheme.colorScheme.onSecondaryContainer
@@ -557,7 +580,7 @@ private fun PartDetailContent(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Фотографии",
+                        text = stringResource(R.string.photos_title),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
@@ -577,7 +600,7 @@ private fun PartDetailContent(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Заметки",
+                        text = stringResource(R.string.notes),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
@@ -589,33 +612,6 @@ private fun PartDetailContent(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun InfoRow(
-    label: String,
-    value: String,
-    labelColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-    valueColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurface,
-    labelStyle: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.bodyMedium,
-    valueStyle: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.bodyMedium
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(
-            text = label,
-            style = labelStyle,
-            color = labelColor
-        )
-        Text(
-            text = value,
-            style = valueStyle,
-            color = valueColor,
-            fontWeight = FontWeight.SemiBold
-        )
     }
 }
 

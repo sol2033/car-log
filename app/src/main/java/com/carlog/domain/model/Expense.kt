@@ -47,7 +47,7 @@ data class Expense(
     val notes: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
-)
+) : java.io.Serializable
 
 /**
  * Категории прочих расходов
@@ -57,17 +57,21 @@ object ExpenseCategories {
     const val ACCESSORIES = "Аксессуары"
     const val CAR_AUDIO = "Автозвук"
     const val INTERIOR_DETAILING = "Детейлинг салона"
+    const val TIRE_SERVICE = "Шиномонтаж"
+
+    // Только у старых записей: сами шины и диски теперь в «Колёсах», и покупку вносили бы дважды
     const val WHEELS = "Диски"
     const val TIRES = "Шины"
     const val OTHER = "Другие"
+
+    val MOVED = setOf(WHEELS, TIRES)
 
     val ALL = listOf(
         SELF_WASH,
         ACCESSORIES,
         CAR_AUDIO,
         INTERIOR_DETAILING,
-        WHEELS,
-        TIRES,
+        TIRE_SERVICE,
         OTHER
     )
 }

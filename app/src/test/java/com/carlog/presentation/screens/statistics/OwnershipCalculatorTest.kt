@@ -63,6 +63,15 @@ class OwnershipCalculatorTest {
     }
 
     @Test
+    fun `траты до покупки удлиняют срок содержания, а не завышают «в день»`() {
+        // Осмотр за 10 дней до покупки. Раньше 1 000 делилась на дни только с покупки
+        val src = source(expenses = listOf(expense(1, purchase.minusDays(10), 1_000.0)))
+        val upkeep = calculate(src, today = purchase.plusDays(90)).upkeep!!
+        assertEquals(1_000.0, upkeep.total, 1e-9)
+        assertEquals(100L, upkeep.days)
+    }
+
+    @Test
     fun `содержание — только выбранные категории, а исключённые перечислены`() {
         val src = source(
             refuelings = listOf(refueling(1, LocalDate.of(2024, 5, 1), 3_000.0)),

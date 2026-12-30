@@ -18,6 +18,18 @@ enum class RestoreRejection {
     /** Файл повреждён */
     CORRUPT,
 
+    /**
+     * База в архиве цела, но сам архив оборван или испорчен: часть фото и PDF пропадёт.
+     * Решает пользователь — это может быть его единственная копия
+     */
+    ARCHIVE_DAMAGED,
+
+    /**
+     * Это снимок с Яндекс.Диска, скачанный файлом: фото и PDF в нём только перечислены, а сами
+     * лежат на Диске отдельно. На этом устройстве их нет — решает пользователь
+     */
+    MEDIA_NOT_IN_ARCHIVE,
+
     /** Копия старше версии 7: Room пересоздал бы базу пустой */
     TOO_OLD,
 
@@ -25,9 +37,15 @@ enum class RestoreRejection {
     TOO_NEW
 }
 
+/** Можно восстановить и так, если пользователь согласен остаться без части вложений */
+val RestoreRejection.isSalvageable: Boolean
+    get() = this == RestoreRejection.ARCHIVE_DAMAGED || this == RestoreRejection.MEDIA_NOT_IN_ARCHIVE
+
 class RestoreRejectedException(
     val reason: RestoreRejection,
-    val backupVersion: Int? = null
+    val backupVersion: Int? = null,
+    /** Скольких вложений нет ни в архиве, ни на устройстве ([RestoreRejection.MEDIA_NOT_IN_ARCHIVE]) */
+    val missingMedia: Int = 0
 ) : Exception("Restore rejected: $reason" + (backupVersion?.let { " (schema $it)" } ?: ""))
 
 /**

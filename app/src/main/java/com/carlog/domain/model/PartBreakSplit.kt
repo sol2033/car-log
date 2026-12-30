@@ -39,7 +39,7 @@ object PartBreakSplit {
             isBroken = true,
             breakdownDate = breakdownDate,
             breakdownMileage = breakdownMileage,
-            mileageDriven = breakdownMileage - part.installMileage,
+            mileageDriven = drivenMileage(part.installMileage, breakdownMileage),
             updatedAt = now
         )
         if (broken == total) return Result(broken = brokenFields, remaining = null)
@@ -62,6 +62,13 @@ object PartBreakSplit {
             )
         )
     }
+
+    /**
+     * Сколько запчасть прошла до поломки; null — не сломана или пробег поломки не указан.
+     * Не меньше нуля: пробег события могли исправить уже после отметки о поломке.
+     */
+    fun drivenMileage(installMileage: Int, breakdownMileage: Int?): Int? =
+        breakdownMileage?.let { (it - installMileage).coerceAtLeast(0) }
 
     /** Доля суммы за [count] из [total] штук, до копейки */
     private fun share(amount: Double, count: Int, total: Int): Double =

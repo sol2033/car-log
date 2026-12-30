@@ -1,5 +1,7 @@
 package com.carlog.presentation.screens.statistics
 
+import com.carlog.util.formatCurrency
+import com.carlog.presentation.components.storedLabel
 import com.carlog.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.*
@@ -11,11 +13,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.carlog.domain.model.ExpensesStatistics
+import com.carlog.domain.model.StatisticsPeriod
+import java.time.YearMonth
 import com.carlog.presentation.screens.statistics.charts.*
 
 @Composable
 fun ExpensesStatisticsTab(
     statistics: ExpensesStatistics?,
+    selectedPeriod: StatisticsPeriod,
+    specificMonth: YearMonth?,
     modifier: Modifier = Modifier
 ) {
     if (statistics == null) {
@@ -46,7 +52,7 @@ fun ExpensesStatisticsTab(
                     SimplePieChart(
                         data = statistics.categoryDistribution.mapIndexed { index, item ->
                             PieChartData(
-                                label = item.category,
+                                label = storedLabel(item.category),
                                 value = item.amount.toFloat(),
                                 color = getExpenseColor(index)
                             )
@@ -57,15 +63,15 @@ fun ExpensesStatisticsTab(
             }
         }
         
-        // Monthly Expenses Bar Chart
-        if (statistics.monthlyExpenses.isNotEmpty()) {
+        // График по периодам: как на остальных вкладках, для «Всего времени» не показывается (§6.2)
+        if (statistics.monthlyExpenses.isNotEmpty() && StatisticsRangeText.showsTrend(selectedPeriod, specificMonth)) {
             Card(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp)
                 ) {
-                    StatTitle(stringResource(R.string.stats_costs_by_month), R.string.stats_help_expenses_by_month)
+                    StatTitle(stringResource(R.string.stats_costs_by, statisticsGroupingLabel(selectedPeriod, specificMonth)), R.string.stats_help_expenses_by_month)
                     Spacer(modifier = Modifier.height(8.dp))
                     
                     VicoBarChart(
@@ -94,7 +100,7 @@ fun ExpensesStatisticsTab(
                     
                     statistics.topCategories.forEach { item ->
                         MetricRow(
-                            label = item.category,
+                            label = storedLabel(item.category),
                             value = formatCurrency(item.amount)
                         )
                     }

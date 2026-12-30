@@ -47,7 +47,8 @@ class CostLedgerTest {
             consumable(21, d, 800.0, serviceCost = 300.0)
         ),
         accidents = listOf(accident(1, d, repairCost = 20_000.0, partIds = listOf(12))),
-        refuelings = listOf(refueling(1, d, 3_000.0)),
+        refuelings = listOf(refueling(1, d, 3_000.0).copy(additiveCost = 350.0, adBlueCost = 900.0)),
+        wheels = listOf(StatsFixtures.wheel(1, d, 32_000.0), StatsFixtures.wheel(2, d, 24_000.0, com.carlog.domain.model.WheelKind.DISC)),
         expenses = listOf(expense(1, d, 1_000.0)),
         documents = listOf(document(1, d, 5_000.0)),
         fines = listOf(fine(1, d, 500.0, paid = true), fine(2, d, 1_000.0, paid = false)),
@@ -81,6 +82,13 @@ class CostLedgerTest {
     }
 
     @Test
+    fun `шины, диски, присадка и AdBlue входят в расходы ровно один раз`() {
+        val plain = rich.copy(wheelItems = emptyList(), refuelings = listOf(refueling(1, d, 3_000.0)))
+        fun total(source: StatisticsSource) = CostLedger.build(source, excludeAccidents = false).sumOf { it.amount }
+        assertEquals(32_000.0 + 24_000.0 + 350.0 + 900.0, total(rich) - total(plain), 0.001)
+    }
+
+    @Test
     fun `журнал совпадает с диаграммой «Общей» за всё время — без ДТП`() {
         assertSameMoney(generalDistribution(excludeAccidents = true), ledgerDistribution(excludeAccidents = true))
     }
@@ -88,6 +96,28 @@ class CostLedgerTest {
     @Test
     fun `журнал совпадает с диаграммой «Общей» за всё время — с ДТП`() {
         assertSameMoney(generalDistribution(excludeAccidents = false), ledgerDistribution(excludeAccidents = false))
+    }
+
+    @Test
+    fun `позиции дороже события — журнал и «Общая» сходятся, доли не больше 100%`() {
+        // Расходник подорожал на своём экране, событие не пересохраняли. Раньше «Ремонты»
+        // уходили в −500: «Общая» показывала ТО 116,7%, а журнал отбрасывал минус и давал 3 500
+        val drift = source(
+            breakdowns = listOf(breakdown(1, d, partsCost = 3_000.0, type = MaintenanceType.REPAIR)),
+            consumables = listOf(consumable(20, d, 3_500.0, linkedMaintenanceId = 1))
+        )
+        val general = StatisticsCalculator.calculate(
+            drift,
+            StatisticsQuery(
+                startDate = DateUtils.startOfDayMillis(LocalDate.of(2020, 1, 1)),
+                endDate = DateUtils.endOfDayMillis(LocalDate.of(2030, 1, 1)),
+                grouping = StatisticsGrouping.BY_MONTH_YEAR
+            )
+        ).general!!
+
+        assertEquals(3_000.0, general.totalCost, 0.01)
+        assertEquals(100f, general.costDistribution.sumOf { it.percentage.toDouble() }.toFloat(), 0.01f)
+        assertEquals(3_000.0, CostLedger.build(drift, excludeAccidents = true).sumOf { it.amount }, 0.01)
     }
 
     @Test

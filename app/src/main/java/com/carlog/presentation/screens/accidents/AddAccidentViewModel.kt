@@ -1,5 +1,10 @@
 package com.carlog.presentation.screens.accidents
 
+import com.carlog.util.FormEdits
+import com.carlog.util.isFileInPlace
+import com.carlog.util.existingFiles
+import com.carlog.util.restoredDraft
+import com.carlog.util.keepDraft
 import com.carlog.data.local.DbTransaction
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
@@ -11,10 +16,12 @@ import com.carlog.data.repository.PartRepository
 import com.carlog.domain.model.Accident
 import com.carlog.domain.model.BreakdownFormRules
 import com.carlog.domain.model.Part
+import com.carlog.domain.model.PartBreakSplit
 import com.carlog.presentation.components.EventPart
 import com.carlog.presentation.components.orphanPhotosToDelete
 import com.carlog.presentation.components.referencedEventPhotos
 import com.carlog.util.FileHelper
+import com.carlog.util.FormSave
 import com.carlog.util.toMileageOrNull
 import com.carlog.util.toDecimalOrNull
 import com.carlog.util.toMoneyInput
@@ -26,6 +33,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import com.carlog.R
+import com.carlog.util.UiText
+import com.carlog.util.toUiText
 
 data class AddAccidentState(
     val carId: Long = 0,
@@ -55,6 +65,12 @@ data class AddAccidentState(
     val addedParts: List<EventPart> = emptyList(),
     val serviceCost: String = "",
     val totalRepairCost: String = "",
+    /**
+     * Стоимость ремонта, сохранённая без списка запчастей: «общая сумма» и «одни работы» в базе не
+     * различаются. Пока пользователь не ввёл работы сам, они равны ей за вычетом добавленных
+     * запчастей — раньше прежняя сумма целиком становилась работами, и ремонт удваивался.
+     */
+    val repairToSplit: Double? = null,
     
     // Медиа
     val photosPaths: List<String> = emptyList(),
@@ -71,28 +87,42 @@ data class AddAccidentState(
     // Запчасти, привязанные к записи на момент загрузки: удалённые из списка нужно
     // удалить и из модуля «Запчасти»
     val originalPartIds: List<Long> = emptyList(),
-    // Фото запчастей: исходные и все прошедшие через экран (для чистки файлов-сирот)
-    val originalPartPhotos: Set<String> = emptySet(),
-    val touchedPartPhotos: Set<String> = emptySet(),
+    // Фото ДТП и его запчастей: исходные и все прошедшие через экран (для чистки файлов-сирот)
+    val originalPhotos: Set<String> = emptySet(),
+    val touchedPhotos: Set<String> = emptySet(),
     // Загружено ли редактируемое ДТП (до загрузки сохранять нельзя — будет дубликат)
     val isLoaded: Boolean = false,
 
     // Validation errors
-    val mileageError: String? = null,
-    val damageDescriptionError: String? = null,
+    val mileageError: UiText? = null,
+    val damageDescriptionError: UiText? = null,
     // Денежные поля: раньше неразобранный ввод («15к», «15 000») молча сохранялся как «не указано»
-    val osagoPayoutError: String? = null,
-    val kaskoPayoutError: String? = null,
-    val culpritPayoutError: String? = null,
-    val compensationPaidError: String? = null,
-    val serviceCostError: String? = null,
-    val totalRepairCostError: String? = null,
+    val osagoPayoutError: UiText? = null,
+    val kaskoPayoutError: UiText? = null,
+    val culpritPayoutError: UiText? = null,
+    val compensationPaidError: UiText? = null,
+    val serviceCostError: UiText? = null,
+    val totalRepairCostError: UiText? = null,
     
     val isLoading: Boolean = false,
     val isSaving: Boolean = false,
     val isSaved: Boolean = false,
-    val error: String? = null
-)
+    val error: UiText? = null
+) : java.io.Serializable {
+    /** Есть ли подсвеченные поля: они обычно выше края экрана, и подсказка нужна у кнопки */
+    val hasFieldErrors: Boolean
+        get() = listOf(
+            mileageError, damageDescriptionError, osagoPayoutError, kaskoPayoutError, culpritPayoutError,
+            compensationPaidError, serviceCostError, totalRepairCostError
+        ).any { it != null }
+
+    /** Работы — остаток [repairToSplit] после запчастей из списка */
+    internal fun withRepairSplit(): AddAccidentState {
+        val total = repairToSplit ?: return this
+        val labor = total - addedParts.sumOf { it.price }
+        return copy(serviceCost = if (labor >= 0.005) labor.toMoneyInput() else "", serviceCostError = null)
+    }
+}
 
 @HiltViewModel
 class AddAccidentViewModel @Inject constructor(
@@ -107,6 +137,9 @@ class AddAccidentViewModel @Inject constructor(
     private val _state = MutableStateFlow(AddAccidentState())
     val state: StateFlow<AddAccidentState> = _state.asStateFlow()
     
+    /** Есть ли что терять при выходе из формы */
+    val edits: FormEdits
+
     init {
         val carId = savedStateHandle.get<Long>("carId") ?: 0L
         val accidentId = savedStateHandle.get<Long>("accidentId")
@@ -115,7 +148,19 @@ class AddAccidentViewModel @Inject constructor(
         
         // Пробег машины подставляем только для новой записи: иначе асинхронная подстановка
         // может выиграть гонку у загрузки и затереть пробег существующего ДТП
-        if (accidentId != null && accidentId != -1L) {
+        val editedId = accidentId?.takeIf { it != -1L }
+        val draft = savedStateHandle.restoredDraft<AddAccidentState>()
+        edits = savedStateHandle.keepDraft(::typedIn) {
+            _state.value.takeIf { !it.isSaving && !it.isSaved && it.accidentId == editedId }
+                ?.copy(isLoading = false, error = null)
+        }
+        if (draft != null) {
+            _state.value = draft.copy(
+                photosPaths = draft.photosPaths.existingFiles(draft.originalPhotos),
+                documentPath = draft.documentPath?.takeIf(::isFileInPlace),
+                addedParts = draft.addedParts.map { it.copy(photosPaths = it.photosPaths.existingFiles(draft.originalPhotos)) }
+            )
+        } else if (accidentId != null && accidentId != -1L) {
             loadAccident(accidentId)
         } else {
             viewModelScope.launch {
@@ -152,7 +197,8 @@ class AddAccidentViewModel @Inject constructor(
                             partId = part.id
                         )
                     }
-                    val linkedPartPhotos = linkedParts.flatMap { it.photosPaths ?: emptyList() }.toSet()
+                    val linkedPhotos = (accident.photosPaths.orEmpty() +
+                        linkedParts.flatMap { it.photosPaths.orEmpty() }).toSet()
                     // Стоимость работ отдельно не хранится — она входит в repairCost
                     // вместе с запчастями, поэтому выделяем её обратно вычитанием.
                     // Остаток меньше копейки — хвост двоичной арифметики, а не работы
@@ -187,9 +233,10 @@ class AddAccidentViewModel @Inject constructor(
                         usePartsForRepair = addedParts.isNotEmpty(),
                         addedParts = addedParts,
                         serviceCost = serviceCost?.toMoneyInput() ?: "",
+                        repairToSplit = accident.repairCost?.takeIf { addedParts.isEmpty() },
                         originalPartIds = linkedParts.map { it.id },
-                        originalPartPhotos = linkedPartPhotos,
-                        touchedPartPhotos = linkedPartPhotos,
+                        originalPhotos = linkedPhotos,
+                        touchedPhotos = linkedPhotos,
                         totalRepairCost = accident.repairCost?.toMoneyInput() ?: "",
                         photosPaths = accident.photosPaths ?: emptyList(),
                         documentPath = accident.documentPath,
@@ -203,13 +250,13 @@ class AddAccidentViewModel @Inject constructor(
                 } else {
                     _state.value = _state.value.copy(
                         isLoading = false,
-                        error = "ДТП не найдено"
+                        error = UiText(R.string.error_accident_not_found)
                     )
                 }
             } catch (e: Exception) {
                 _state.value = _state.value.copy(
                     isLoading = false,
-                    error = e.message
+                    error = e.toUiText(R.string.error_loading)
                 )
             }
         }
@@ -253,14 +300,17 @@ class AddAccidentViewModel @Inject constructor(
             // Компенсацию платит виновник: сменил роль на «пострадавший» — поле уходит
             // вместе с суммой, иначе она молча сохранилась бы у чужой по смыслу записи
             hasCompensationPaid = if (isAtFault) currentState.hasCompensationPaid else false,
-            compensationPaid = if (isAtFault) currentState.compensationPaid else ""
+            compensationPaid = if (isAtFault) currentState.compensationPaid else "",
+            // Ошибка скрытого поля держала бы подсказку у кнопки
+            osagoPayoutError = null, culpritPayoutError = null, compensationPaidError = null
         )
     }
     
     fun toggleOsagoPayout(has: Boolean) {
         _state.value = _state.value.copy(
             hasOsagoPayout = has,
-            osagoPayout = if (!has) "" else _state.value.osagoPayout
+            osagoPayout = if (!has) "" else _state.value.osagoPayout,
+            osagoPayoutError = null
         )
     }
     
@@ -271,7 +321,8 @@ class AddAccidentViewModel @Inject constructor(
     fun toggleKaskoPayout(has: Boolean) {
         _state.value = _state.value.copy(
             hasKaskoPayout = has,
-            kaskoPayout = if (!has) "" else _state.value.kaskoPayout
+            kaskoPayout = if (!has) "" else _state.value.kaskoPayout,
+            kaskoPayoutError = null
         )
     }
     
@@ -282,14 +333,16 @@ class AddAccidentViewModel @Inject constructor(
     fun toggleCulpritPayout(has: Boolean) {
         _state.value = _state.value.copy(
             hasCulpritPayout = has,
-            culpritPayout = if (!has) "" else _state.value.culpritPayout
+            culpritPayout = if (!has) "" else _state.value.culpritPayout,
+            culpritPayoutError = null
         )
     }
     
     fun toggleCompensationPaid(has: Boolean) {
         _state.value = _state.value.copy(
             hasCompensationPaid = has,
-            compensationPaid = if (!has) "" else _state.value.compensationPaid
+            compensationPaid = if (!has) "" else _state.value.compensationPaid,
+            compensationPaidError = null
         )
     }
 
@@ -302,15 +355,19 @@ class AddAccidentViewModel @Inject constructor(
     }
     
     fun toggleRepairMethod(usePartsForRepair: Boolean) {
-        _state.value = _state.value.copy(usePartsForRepair = usePartsForRepair)
+        _state.value = _state.value.copy(
+            usePartsForRepair = usePartsForRepair,
+            serviceCostError = null,
+            totalRepairCostError = null
+        )
     }
     
     fun addPart(part: EventPart) {
         val currentState = _state.value
         _state.value = currentState.copy(
             addedParts = currentState.addedParts + part,
-            touchedPartPhotos = currentState.touchedPartPhotos + part.photosPaths
-        )
+            touchedPhotos = currentState.touchedPhotos + part.photosPaths
+        ).withRepairSplit()
     }
 
     fun updatePart(index: Int, part: EventPart) {
@@ -318,8 +375,8 @@ class AddAccidentViewModel @Inject constructor(
         if (index !in parts.indices) return
         _state.value = _state.value.copy(
             addedParts = parts.toMutableList().apply { set(index, part) },
-            touchedPartPhotos = _state.value.touchedPartPhotos + part.photosPaths
-        )
+            touchedPhotos = _state.value.touchedPhotos + part.photosPaths
+        ).withRepairSplit()
     }
 
     fun removePart(index: Int) {
@@ -328,31 +385,38 @@ class AddAccidentViewModel @Inject constructor(
         // Файлы удалённой позиции подчистятся при сохранении или уходе с экрана
         _state.value = _state.value.copy(
             addedParts = parts.toMutableList().apply { removeAt(index) }
-        )
+        ).withRepairSplit()
     }
 
     /** Фото убрали в диалоге — запоминаем, чтобы удалить файл вместе с остальными сиротами */
     fun onPartPhotoDiscarded(path: String) {
         _state.value = _state.value.copy(
-            touchedPartPhotos = _state.value.touchedPartPhotos + path
+            touchedPhotos = _state.value.touchedPhotos + path
         )
     }
     
     fun updateServiceCost(cost: String) {
-        _state.value = _state.value.copy(serviceCost = cost, serviceCostError = null)
+        _state.value = _state.value.copy(serviceCost = cost, serviceCostError = null, repairToSplit = null)
     }
     
     fun updateTotalRepairCost(cost: String) {
-        _state.value = _state.value.copy(totalRepairCost = cost, totalRepairCostError = null)
+        val current = _state.value
+        _state.value = current.copy(
+            totalRepairCost = cost,
+            totalRepairCostError = null,
+            repairToSplit = current.repairToSplit?.let { cost.toDecimalOrNull() ?: 0.0 }
+        ).withRepairSplit()
     }
     
     fun addPhoto(photoPath: String) {
         val currentState = _state.value
         _state.value = currentState.copy(
-            photosPaths = currentState.photosPaths + photoPath
+            photosPaths = currentState.photosPaths + photoPath,
+            touchedPhotos = currentState.touchedPhotos + photoPath
         )
     }
     
+    /** Файл удалит чистка сирот после сохранения: при отказе от правки фото ещё нужно */
     fun removePhoto(photoPath: String) {
         val currentState = _state.value
         _state.value = currentState.copy(
@@ -375,7 +439,10 @@ class AddAccidentViewModel @Inject constructor(
     /** Старые записи хранят сырой content:// URI — такие файлы нам не принадлежат */
     private fun isLocalFile(path: String) = !path.startsWith("content://")
 
-    override fun onCleared() {
+    /** Сохранение доводится до конца и после ухода с экрана — см. [FormSave] */
+    private val formSave = FormSave { deleteUnsavedFiles() }
+
+    private fun deleteUnsavedFiles() {
         // Пользователь выбрал PDF (файл уже скопирован в хранилище), но ушёл без сохранения —
         // чистим файл-сироту. Файл, на который ссылается запись в БД, не трогаем.
         val currentState = _state.value
@@ -384,14 +451,18 @@ class AddAccidentViewModel @Inject constructor(
             if (current != null && current != currentState.originalDocumentPath && isLocalFile(current)) {
                 FileHelper.deleteFile(current)
             }
-            // Фото запчастей, выбранные в этот заход, тоже никому не принадлежат
+            // Фото ДТП и запчастей, выбранные в этот заход, тоже никому не принадлежат
             FileHelper.deleteFiles(
                 orphanPhotosToDelete(
-                    touchedPhotos = currentState.touchedPartPhotos,
-                    referencedPhotos = currentState.originalPartPhotos
+                    touchedPhotos = currentState.touchedPhotos,
+                    referencedPhotos = currentState.originalPhotos
                 )
             )
         }
+    }
+
+    override fun onCleared() {
+        formSave.onCleared()
         super.onCleared()
     }
     
@@ -410,7 +481,7 @@ class AddAccidentViewModel @Inject constructor(
 
         // Validation
         val mileageError = BreakdownFormRules.mileageError(currentState.mileage)
-        val damageDescriptionError = if (currentState.damageDescription.isBlank()) "Обязательное поле" else null
+        val damageDescriptionError = if (currentState.damageDescription.isBlank()) UiText(R.string.error_required_field) else null
         // Проверяем только видимые поля: скрытые (галочка снята, другой способ ремонта)
         // при сохранении всё равно не пишутся
         val osagoPayoutError = if (currentState.hasOsagoPayout) moneyInputError(currentState.osagoPayout) else null
@@ -441,7 +512,7 @@ class AddAccidentViewModel @Inject constructor(
         
         // Флаг ставится до запуска корутины: внутри неё он появлялся бы с задержкой диспетчера
         _state.value = currentState.copy(isSaving = true, error = null)
-        viewModelScope.launch {
+        formSave.launch(viewModelScope) {
             try {
                 val currentTime = System.currentTimeMillis()
                 // Пробег разбираем один раз: раньше toInt() по сырой строке стоял
@@ -460,6 +531,8 @@ class AddAccidentViewModel @Inject constructor(
                 // Запчасти и сама запись — одной транзакцией: сбой посередине оставлял
                 // запчасти без ДТП (и они считались отдельными покупками)
                 transaction.run {
+                    // Пробеги удалённых и опустившихся запчастей: на них мог держаться пробег машины
+                    val removedMileages = mutableListOf<Int>()
                     // Создаем или обновляем запчасти.
                     // Уже сохранённые (с partId) обновляются, а не вставляются заново —
                     // иначе каждое редактирование плодило бы дубликаты в модуле «Запчасти»
@@ -467,6 +540,7 @@ class AddAccidentViewModel @Inject constructor(
                         currentState.addedParts.map { addedPart ->
                             val existing = addedPart.partId?.let { partRepository.getPartById(it).firstOrNull() }
                             if (existing != null) {
+                                if (existing.installMileage > mileage) removedMileages += existing.installMileage
                                 partRepository.updatePart(
                                     existing.copy(
                                         name = addedPart.name,
@@ -474,12 +548,15 @@ class AddAccidentViewModel @Inject constructor(
                                         partNumber = addedPart.partNumber.ifBlank { null },
                                         installDate = currentState.date,
                                         installMileage = mileage,
+                                        // Ресурс сломанной запчасти отсчитывается от установки
+                                        mileageDriven = PartBreakSplit.drivenMileage(mileage, existing.breakdownMileage)
+                                            ?: existing.mileageDriven,
+                                        // Метку могли сменить на экране запчасти — в ДТП она возвращается
+                                        installationType = "ДТП",
                                         price = addedPart.price,
                                         quantity = addedPart.quantity,
                                         photosPaths = addedPart.photosPaths.ifEmpty { null },
-                                        notes = addedPart.notes.ifBlank {
-                                            "Установлена после ДТП ${formatDate(currentState.date)}"
-                                        },
+                                        notes = partNotes(addedPart.notes, currentState.date),
                                         showInPartsList = addedPart.showInPartsList,
                                         updatedAt = currentTime
                                     )
@@ -499,9 +576,7 @@ class AddAccidentViewModel @Inject constructor(
                                         quantity = addedPart.quantity,
                                         servicePrice = null,
                                         photosPaths = addedPart.photosPaths.ifEmpty { null },
-                                        notes = addedPart.notes.ifBlank {
-                                            "Установлена после ДТП ${formatDate(currentState.date)}"
-                                        },
+                                        notes = partNotes(addedPart.notes, currentState.date),
                                         // Мелочь вроде клипс и герметика можно не тащить в модуль
                                         // «Запчасти»: стоимость и привязка к аварии сохраняются
                                         showInPartsList = addedPart.showInPartsList,
@@ -519,8 +594,10 @@ class AddAccidentViewModel @Inject constructor(
                     currentState.originalPartIds.filterNot { keptPartIds.contains(it) }.forEach { partId ->
                         // Фото — не здесь: при откате транзакции они ещё нужны. Их удалит чистка
                         // сирот после фиксации (они в «затронутых» и больше никем не заняты)
-                        partRepository.getPartById(partId).firstOrNull()
-                            ?.let { partRepository.deletePart(it, deleteFiles = false) }
+                        partRepository.getPartById(partId).firstOrNull()?.let {
+                            partRepository.deletePart(it, deleteFiles = false)
+                            removedMileages += listOfNotNull(it.installMileage, it.breakdownMileage)
+                        }
                     }
 
                     val accident = Accident(
@@ -558,12 +635,15 @@ class AddAccidentViewModel @Inject constructor(
                     }
                 
                     carRepository.updateCarMileageAfterEdit(currentState.carId, currentState.originalMileage, mileage)
+                    removedMileages.maxOrNull()?.let {
+                        carRepository.updateCarMileageAfterDelete(currentState.carId, it)
+                    }
                 }
 
                 // Фото, на которые после сохранения никто не ссылается (после фиксации записи)
                 FileHelper.deleteFiles(
                     orphanPhotosToDelete(
-                        touchedPhotos = currentState.touchedPartPhotos,
+                        touchedPhotos = currentState.touchedPhotos,
                         referencedPhotos = referencedEventPhotos(
                             eventPhotos = currentState.photosPaths,
                             parts = currentState.addedParts,
@@ -595,14 +675,48 @@ class AddAccidentViewModel @Inject constructor(
                 // Сообщения у исключения может не быть — экран замирал молча
                 _state.value = _state.value.copy(
                     isSaving = false,
-                    error = e.message ?: "Не удалось сохранить запись"
+                    error = e.toUiText(R.string.error_save_failed)
                 )
             }
         }
     }
     
+    /**
+     * Заметка запчасти. Подставленная приложением следует за датой аварии: раньше после правки
+     * даты в ней оставалась прежняя. Написанное пользователем не меняется.
+     */
+    private fun partNotes(notes: String, accidentDate: Long): String =
+        if (notes.isBlank() || AUTO_PART_NOTE.matches(notes)) autoPartNoteStart() + formatDate(accidentDate)
+        else notes
+
     private fun formatDate(timestamp: Long): String {
         val sdf = java.text.SimpleDateFormat("dd.MM.yyyy", java.util.Locale.getDefault())
         return sdf.format(java.util.Date(timestamp))
     }
+
+    private companion object {
+        const val AUTO_NOTE_RU = "Установлена после ДТП "
+        const val AUTO_NOTE_EN = "Installed after the accident on "
+
+        /** На любом из языков: язык могли сменить после первого сохранения */
+        val AUTO_PART_NOTE = Regex("""($AUTO_NOTE_RU|$AUTO_NOTE_EN)\d{2}\.\d{2}\.\d{4}""")
+
+        // Заметка уходит в базу готовым текстом, а Context во ViewModel нет: язык приложения —
+        // локаль по умолчанию, как у подписей статистики
+        fun autoPartNoteStart() =
+            if (java.util.Locale.getDefault().language == "en") AUTO_NOTE_EN else AUTO_NOTE_RU
+    }
 }
+
+/** Введённое человеком — без ошибок и служебных полей, см. [FormEdits] */
+private fun typedIn(state: AddAccidentState) = state.copy(
+    mileageError = null,
+    damageDescriptionError = null,
+    osagoPayoutError = null,
+    kaskoPayoutError = null,
+    culpritPayoutError = null,
+    compensationPaidError = null,
+    serviceCostError = null,
+    totalRepairCostError = null,
+    touchedPhotos = emptySet()
+)

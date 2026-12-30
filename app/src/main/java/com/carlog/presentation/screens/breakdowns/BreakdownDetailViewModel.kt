@@ -3,6 +3,7 @@ package com.carlog.presentation.screens.breakdowns
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.carlog.presentation.components.ActionErrors
 import com.carlog.data.backup.DataChangeNotifier
 import com.carlog.data.repository.BreakdownRepository
 import com.carlog.data.repository.CarRepository
@@ -21,6 +22,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import com.carlog.R
+import com.carlog.util.UiText
+import com.carlog.util.toUiText
 
 sealed class BreakdownDetailUiState {
     object Loading : BreakdownDetailUiState()
@@ -45,7 +49,7 @@ sealed class BreakdownDetailUiState {
                 }
             )
     }
-    data class Error(val message: String) : BreakdownDetailUiState()
+    data class Error(val message: UiText) : BreakdownDetailUiState()
 }
 
 @HiltViewModel
@@ -60,6 +64,9 @@ class BreakdownDetailViewModel @Inject constructor(
 
     private val carId: Long = savedStateHandle.get<Long>("carId") ?: 0L
     
+    /** Сбой действия показывается сообщением, карточка остаётся на месте */
+    val actionErrors = ActionErrors()
+
     private val _uiState = MutableStateFlow<BreakdownDetailUiState>(BreakdownDetailUiState.Loading)
     val uiState: StateFlow<BreakdownDetailUiState> = _uiState.asStateFlow()
     
@@ -107,11 +114,11 @@ class BreakdownDetailViewModel @Inject constructor(
                             _uiState.value =
                                 BreakdownDetailUiState.Success(breakdown, consumables, eventParts)
                         } else {
-                            _uiState.value = BreakdownDetailUiState.Error("Поломка не найдена")
+                            _uiState.value = BreakdownDetailUiState.Error(UiText(R.string.error_breakdown_not_found))
                         }
                     }
             } catch (e: Exception) {
-                _uiState.value = BreakdownDetailUiState.Error(e.message ?: "Неизвестная ошибка")
+                _uiState.value = BreakdownDetailUiState.Error(e.toUiText(R.string.error_loading))
             }
         }
     }
@@ -127,18 +134,30 @@ class BreakdownDetailViewModel @Inject constructor(
     /** Сколько расходников уйдёт вместе с ТО и кого из предшественников можно вернуть */
     suspend fun deletePlan(breakdown: Breakdown) = breakdownRepository.deletePlan(breakdown)
 
-    fun deleteBreakdown(breakdown: Breakdown, restorePredecessors: Boolean = false, onDeleted: () -> Unit) {
-        viewModelScope.launch {
+    // Удаление уже идёт: второе нажатие удаляло бы и возвращалось назад ещё раз
+    private var isDeleting = false
+
+    fun deleteBreakdown(
+        breakdown: Breakdown,
+        restorePredecessors: Boolean = false,
+        deleteParts: Boolean = false,
+        onDeleted: () -> Unit
+    ) {
+        if (isDeleting) return
+        isDeleting = true
+        actionErrors.launch(viewModelScope, R.string.error_deleting) {
             try {
-                breakdownRepository.deleteBreakdown(breakdown, restorePredecessors)
+                val removedMileage =
+                    breakdownRepository.deleteBreakdown(breakdown, restorePredecessors, deleteParts)
                 // Обновляем пробег автомобиля до максимального
-                carRepository.updateCarMileageAfterDelete(breakdown.carId, breakdown.breakdownMileage)
+                carRepository.updateCarMileageAfterDelete(breakdown.carId, removedMileage)
                 // Уведомляем об изменении данных для авто-бэкапа
                 dataChangeNotifier.notifyDataChanged()
                 dismissDeleteDialog()
                 onDeleted()
             } catch (e: Exception) {
-                _uiState.value = BreakdownDetailUiState.Error(e.message ?: "Ошибка при удалении")
+                isDeleting = false
+                throw e
             }
         }
     }

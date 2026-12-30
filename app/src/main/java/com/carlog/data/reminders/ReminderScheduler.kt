@@ -1,8 +1,9 @@
 package com.carlog.data.reminders
 
 import android.content.Context
-import androidx.work.ExistingPeriodicWorkPolicy
-import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequest
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.time.Duration
@@ -15,8 +16,9 @@ import javax.inject.Singleton
 /**
  * Ежедневная проверка сроков для push-напоминаний (1.5.0).
  *
- * Раз в сутки, первый запуск — ближайшие [CHECK_TIME]: напоминание утром, а не в случайный
- * момент ночи. Точное время не гарантировано — WorkManager сдвигает задачи под режим
+ * Одноразовая задача на ближайшие [CHECK_TIME], которая в конце ставит следующую. Раньше задача
+ * была периодической, а период WorkManager считает от прошлого запуска: телефон, выключенный
+ * до 23:50, навсегда сдвигал проверку к полуночи. Точное время не гарантировано — WorkManager сдвигает задачи под режим
  * экономии батареи, для «за 7 дней» это неважно.
  */
 @Singleton
@@ -24,7 +26,10 @@ class ReminderScheduler @Inject constructor(
     @ApplicationContext private val context: Context
 ) {
     companion object {
-        const val WORK_NAME = "date_reminders"
+        const val WORK_NAME = "date_reminders_daily"
+
+        /** Периодическая задача прежних сборок: снимается при первом же запуске */
+        const val LEGACY_WORK_NAME = "date_reminders"
         val CHECK_TIME: LocalTime = LocalTime.of(10, 0)
 
         /** Сколько ждать до ближайших [CHECK_TIME] — чистая функция для теста */
@@ -33,6 +38,11 @@ class ReminderScheduler @Inject constructor(
             if (!next.isAfter(now)) next = next.plusDays(1)
             return Duration.between(now, next)
         }
+
+        /** Одна проверка — на ближайшие [CHECK_TIME] */
+        fun request(now: LocalDateTime): OneTimeWorkRequest = OneTimeWorkRequestBuilder<ReminderWorker>()
+            .setInitialDelay(initialDelay(now).toMillis(), TimeUnit.MILLISECONDS)
+            .build()
     }
 
     /**
@@ -41,13 +51,20 @@ class ReminderScheduler @Inject constructor(
      */
     fun apply(enabled: Boolean) {
         val workManager = WorkManager.getInstance(context)
+        workManager.cancelUniqueWork(LEGACY_WORK_NAME)
         if (!enabled) {
             workManager.cancelUniqueWork(WORK_NAME)
             return
         }
-        val request = PeriodicWorkRequestBuilder<ReminderWorker>(1, TimeUnit.DAYS)
-            .setInitialDelay(initialDelay(LocalDateTime.now()).toMillis(), TimeUnit.MILLISECONDS)
-            .build()
-        workManager.enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, request)
+        workManager.enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.KEEP, request(LocalDateTime.now()))
+    }
+
+    /**
+     * Следующая проверка — из самой задачи, пока та ещё выполняется: KEEP её бы не поставил,
+     * а REPLACE отменил бы текущую. Отсчёт задержки начнётся, когда текущая закончится.
+     */
+    fun scheduleNext() {
+        WorkManager.getInstance(context)
+            .enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.APPEND_OR_REPLACE, request(LocalDateTime.now()))
     }
 }

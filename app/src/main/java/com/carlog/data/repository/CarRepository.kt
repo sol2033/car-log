@@ -5,11 +5,13 @@ import com.carlog.data.local.dao.BreakdownDao
 import com.carlog.data.local.dao.RefuelingDao
 import com.carlog.data.local.dao.ConsumableDao
 import com.carlog.data.local.dao.PartDao
+import com.carlog.data.local.DbTransaction
 import com.carlog.data.local.dao.AccidentDao
 import com.carlog.data.local.dao.CarDocumentDao
 import com.carlog.data.local.dao.ExpenseDao
 import com.carlog.data.local.dao.FineDao
 import com.carlog.data.local.dao.OilTopUpDao
+import com.carlog.data.local.dao.WheelDao
 import com.carlog.domain.model.Car
 import com.carlog.util.FileHelper
 import kotlinx.coroutines.flow.Flow
@@ -28,7 +30,9 @@ class CarRepository @Inject constructor(
     private val expenseDao: ExpenseDao,
     private val carDocumentDao: CarDocumentDao,
     private val oilTopUpDao: OilTopUpDao,
-    private val fineDao: FineDao
+    private val fineDao: FineDao,
+    private val wheelDao: WheelDao,
+    private val transaction: DbTransaction
 ) {
     fun getAllCars(): Flow<List<Car>> {
         return carDao.getAllCars()
@@ -52,31 +56,27 @@ class CarRepository @Inject constructor(
     
     suspend fun deleteCar(car: Car) {
         // Записи машины удалит каскад на уровне БД, но файлы в хранилище так не исчезнут —
-        // собираем и чистим их до удаления, иначе фото и PDF остаются навсегда
-        // и продолжают попадать в каждый бэкап
-        FileHelper.deleteFiles(car.photosPaths)
-        FileHelper.deleteFiles(car.mainPhotoPath?.let { listOf(it) })
-
-        partDao.getPartsByCarId(car.id).firstOrNull()?.forEach {
-            FileHelper.deleteFiles(it.photosPaths)
-        }
-        breakdownDao.getBreakdownsByCarId(car.id).firstOrNull()?.forEach {
-            FileHelper.deleteFiles(it.photosPaths)
-        }
-        accidentDao.getAccidentsByCarId(car.id).firstOrNull()?.forEach { accident ->
-            FileHelper.deleteFiles(accident.photosPaths)
-            FileHelper.deleteFiles(accident.documentPath?.let { listOf(it) })
-        }
-        carDocumentDao.getDocumentsByCarId(car.id).firstOrNull()?.forEach { document ->
-            FileHelper.deleteFiles(document.photoPath?.let { listOf(it) })
-        }
-        // Штрафы (с 1.3.0) сюда не добавили — фото и PDF постановлений удалённой машины
-        // оставались в хранилище навсегда. У платных дорог вложений нет
-        fineDao.getFinesByCarId(car.id).firstOrNull()?.forEach { fine ->
-            FileHelper.deleteFiles(fine.photosPaths)
+        // собираем их до удаления (потом спросить уже не у кого), а чистим после: если
+        // удаление сорвётся, у оставшейся машины фото и PDF будут на месте
+        val files = buildList {
+            addAll(car.photosPaths.orEmpty())
+            car.mainPhotoPath?.let { add(it) }
+            partDao.getPartsByCarId(car.id).firstOrNull()?.forEach { addAll(it.photosPaths.orEmpty()) }
+            breakdownDao.getBreakdownsByCarId(car.id).firstOrNull()?.forEach { addAll(it.photosPaths.orEmpty()) }
+            accidentDao.getAccidentsByCarId(car.id).firstOrNull()?.forEach { accident ->
+                addAll(accident.photosPaths.orEmpty())
+                accident.documentPath?.let { add(it) }
+            }
+            carDocumentDao.getDocumentsByCarId(car.id).firstOrNull()?.forEach { document ->
+                document.photoPath?.let { add(it) }
+            }
+            // Штрафы (с 1.3.0) сюда не добавили — фото и PDF постановлений удалённой машины
+            // оставались в хранилище навсегда. У платных дорог вложений нет
+            fineDao.getFinesByCarId(car.id).firstOrNull()?.forEach { addAll(it.photosPaths.orEmpty()) }
         }
 
         carDao.deleteCar(car)
+        FileHelper.deleteFiles(files)
     }
     
     suspend fun updateMileage(carId: Long, mileage: Int) {
@@ -101,16 +101,6 @@ class CarRepository @Inject constructor(
 
     suspend fun isFuelResetPending(carId: Long): Boolean {
         return carDao.getCarByIdOnce(carId)?.fuelResetPending == true
-    }
-
-    /**
-     * Забирает запрос нового отсчёта: возвращает true, если он был, и сразу снимает флаг —
-     * точкой отсчёта становится ровно одна заправка, та, что добавляется сейчас.
-     */
-    suspend fun consumeFuelResetPending(carId: Long): Boolean {
-        if (!isFuelResetPending(carId)) return false
-        carDao.setFuelResetPending(carId, false)
-        return true
     }
 
     suspend fun getCarsCount(): Int {
@@ -163,7 +153,8 @@ class CarRepository @Inject constructor(
         partDao.getMaxBreakdownMileage(carId),
         accidentDao.getMaxMileage(carId),
         expenseDao.getMaxMileage(carId),
-        oilTopUpDao.getMaxMileage(carId)
+        oilTopUpDao.getMaxMileage(carId),
+        wheelDao.getMaxMileage(carId)
     )
 
     // Сколько записей машины содержат пробег больше указанного
@@ -174,7 +165,8 @@ class CarRepository @Inject constructor(
             partDao.getCountAboveMileage(carId, mileage) +
             accidentDao.getCountAboveMileage(carId, mileage) +
             expenseDao.getCountAboveMileage(carId, mileage) +
-            oilTopUpDao.getCountAboveMileage(carId, mileage)
+            oilTopUpDao.getCountAboveMileage(carId, mileage) +
+            wheelDao.getCountAboveMileage(carId, mileage)
     }
 
     /**
@@ -186,19 +178,35 @@ class CarRepository @Inject constructor(
     suspend fun lowerMileageWithRecords(carId: Long, newMileage: Int) {
         val now = System.currentTimeMillis()
 
-        breakdownDao.clampMileageTo(carId, newMileage, now)
-        refuelingDao.clampMileageTo(carId, newMileage, now)
-        consumableDao.clampInstallationMileageTo(carId, newMileage, now)
-        consumableDao.clampReplacementMileageTo(carId, newMileage, now)
-        partDao.clampInstallMileageTo(carId, newMileage, now)
-        partDao.clampBreakdownMileageTo(carId, newMileage, now)
-        partDao.refreshMileageDriven(carId, now)
-        accidentDao.clampMileageTo(carId, newMileage, now)
-        expenseDao.clampMileageTo(carId, newMileage, now)
-        oilTopUpDao.clampMileageTo(carId, newMileage, now)
-        carDao.clampPurchaseMileage(carId, newMileage, now)
+        // Всё или ничего: сбой посередине оставлял часть записей с прежним пробегом
+        transaction.run {
+            breakdownDao.clampMileageTo(carId, newMileage, now)
+            refuelingDao.clampMileageTo(carId, newMileage, now)
+            consumableDao.clampInstallationMileageTo(carId, newMileage, now)
+            consumableDao.clampReplacementMileageTo(carId, newMileage, now)
+            partDao.clampInstallMileageTo(carId, newMileage, now)
+            partDao.clampBreakdownMileageTo(carId, newMileage, now)
+            partDao.refreshMileageDriven(carId, now)
+            accidentDao.clampMileageTo(carId, newMileage, now)
+            expenseDao.clampMileageTo(carId, newMileage, now)
+            oilTopUpDao.clampMileageTo(carId, newMileage, now)
+            wheelDao.clampItemsTo(carId, newMileage, now)
+            wheelDao.clampUsagesTo(carId, newMileage)
+            wheelDao.clampTreadsTo(carId, newMileage)
+            carDao.clampPurchaseMileage(carId, newMileage, now)
 
-        updateMileage(carId, newMileage)
+            updateMileage(carId, newMileage)
+        }
+    }
+
+    /**
+     * Форма машины с меньшим пробегом: карточка и записи — одной транзакцией. Раньше их было две,
+     * и после сбоя между ними пробег машины был уже новым, а записи — со старым: следующий
+     * запуск молча возвращал прежний пробег.
+     */
+    suspend fun updateCarLoweringMileage(car: Car) = transaction.run {
+        updateCar(car)
+        lowerMileageWithRecords(car.id, car.currentMileage)
     }
 
     // Оптимизированное обновление пробега после удаления записи

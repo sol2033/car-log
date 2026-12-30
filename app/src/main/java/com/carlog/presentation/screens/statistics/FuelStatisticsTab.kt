@@ -1,5 +1,8 @@
 package com.carlog.presentation.screens.statistics
 
+import com.carlog.util.formatNumber
+import com.carlog.util.formatCurrency
+import com.carlog.presentation.components.storedLabel
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -33,6 +36,7 @@ fun FuelStatisticsTab(
     onRequestFuelReset: () -> Unit,
     onCancelFuelReset: () -> Unit,
     onClearFuelReset: () -> Unit,
+    onStartFuelFrom: (java.time.LocalDate) -> Unit,
     modifier: Modifier = Modifier
 ) {
     if (statistics == null) {
@@ -77,7 +81,7 @@ fun FuelStatisticsTab(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     StatTitle(
-                        title = fuelTypeStats.fuelType,
+                        title = storedLabel(fuelTypeStats.fuelType),
                         help = R.string.stats_help_fuel_type,
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.primary
@@ -89,12 +93,13 @@ fun FuelStatisticsTab(
                         consumptionSince = statistics.consumptionSince,
                         onRequestReset = onRequestFuelReset,
                         onCancelPending = onCancelFuelReset,
-                        onClearReset = onClearFuelReset
+                        onClearReset = onClearFuelReset,
+                        onStartFrom = onStartFuelFrom
                     )
                     
                     MetricRow(
                         label = stringResource(R.string.stats_fuel_total_amount),
-                        value = "${formatNumber(fuelTypeStats.totalLiters)} ${fuelTypeStats.summary.unit}"
+                        value = "${formatNumber(fuelTypeStats.totalLiters)} ${storedLabel(fuelTypeStats.summary.unit)}"
                     )
                     
                     MetricRow(
@@ -103,11 +108,11 @@ fun FuelStatisticsTab(
                     )
                     
                     // Monthly Liters Bar Chart for this fuel type (скрываем для ALL_TIME)
-                    if (fuelTypeStats.monthlyLiters.isNotEmpty() && selectedPeriod != StatisticsPeriod.ALL_TIME) {
+                    if (fuelTypeStats.monthlyLiters.isNotEmpty() && StatisticsRangeText.showsTrend(selectedPeriod, specificMonth)) {
                         Spacer(modifier = Modifier.height(8.dp))
                         
                         Text(
-                            text = stringResource(R.string.stats_fuel_consumption_by, statisticsGroupingLabel(selectedPeriod), fuelTypeStats.summary.unit),
+                            text = stringResource(R.string.stats_fuel_consumption_by, statisticsGroupingLabel(selectedPeriod, specificMonth), storedLabel(fuelTypeStats.summary.unit)),
                             style = MaterialTheme.typography.titleMedium
                         )
                         
@@ -138,14 +143,14 @@ fun FuelStatisticsTab(
         }
         
         // Monthly Fuel Costs Bar Chart (all types combined) (скрываем для ALL_TIME)
-        if (statistics.monthlyFuelCosts.isNotEmpty() && selectedPeriod != StatisticsPeriod.ALL_TIME) {
+        if (statistics.monthlyFuelCosts.isNotEmpty() && StatisticsRangeText.showsTrend(selectedPeriod, specificMonth)) {
             Card(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp)
                 ) {
-                    StatTitle(stringResource(R.string.stats_fuel_costs_by, statisticsGroupingLabel(selectedPeriod)), R.string.stats_help_fuel_costs)
+                    StatTitle(stringResource(R.string.stats_fuel_costs_by, statisticsGroupingLabel(selectedPeriod, specificMonth)), R.string.stats_help_fuel_costs)
                     
                     val dateRange = StatisticsRangeText.dateRange(selectedPeriod, specificMonth, LocalDate.now(), Locale.getDefault())
                     if (dateRange.isNotEmpty()) {

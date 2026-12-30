@@ -1,5 +1,8 @@
 package com.carlog
 
+import com.carlog.data.backup.RestoreNotice
+import com.carlog.data.preferences.ignoringDiskErrors
+import com.carlog.presentation.screens.backup.RestoreNoticeDialog
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
@@ -28,6 +31,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.lifecycleScope
 import com.carlog.data.backup.BackupScheduler
+import com.carlog.data.backup.OrphanMedia
+import com.carlog.data.backup.PendingRestore
+import com.carlog.data.backup.RestoreRunner
 import com.carlog.data.backup.YandexAuthManager
 import com.carlog.data.preferences.AppPreferences
 import com.carlog.data.preferences.ThemeMode
@@ -35,6 +41,8 @@ import com.carlog.data.repository.CarRepository
 import com.carlog.presentation.components.WhatsNewDialog
 import com.carlog.presentation.components.shouldShowWhatsNew
 import com.carlog.presentation.navigation.NavGraph
+import com.carlog.presentation.screens.backup.RestoreOverlay
+import com.carlog.presentation.screens.backup.resumedRestoreMessage
 import com.carlog.presentation.theme.CarLogTheme
 import com.carlog.presentation.util.LocalCurrency
 import dagger.hilt.android.AndroidEntryPoint
@@ -55,10 +63,19 @@ class MainActivity : ComponentActivity() {
     lateinit var yandexAuthManager: YandexAuthManager
 
     @Inject
+    lateinit var restoreRunner: RestoreRunner
+
+    @Inject
     lateinit var backupScheduler: BackupScheduler
 
     @Inject
     lateinit var reminderScheduler: ReminderScheduler
+
+    @Inject
+    lateinit var pendingRestore: PendingRestore
+
+    @Inject
+    lateinit var orphanMedia: OrphanMedia
 
     // Ответ не нужен: отказ уважаем, включить уведомления можно из настроек
     private val notificationPermissionLauncher =
@@ -91,9 +108,16 @@ class MainActivity : ComponentActivity() {
             carRepository.syncAllCarsMileage()
         }
 
-        // Догоняющий бэкап: фоновая задача могла не доехать (прошивки с агрессивным
-        // энергосбережением морозят фон). Пока приложение открыто, помешать этому нельзя.
-        backupScheduler.triggerCatchUpBackupIfNeeded()
+        // Восстановление, оборванное гибелью процесса, доведено при запуске — говорим об итоге
+        pendingRestore.takeResumed()?.let {
+            RestoreNotice.save(this, resumedRestoreMessage(this, it))
+        }
+
+        // Ничейные фото — только при запуске с чистого листа: восстановленный экран может
+        // нести черновик формы, а о её файлах база ещё не знает
+        if (savedInstanceState == null) {
+            lifecycleScope.launch { orphanMedia.clean() }
+        }
 
         // Напоминания о сроках: ежедневная проверка (по умолчанию включена) и один вопрос
         // о разрешении на уведомления — на Android 13+ без него push не показываются
@@ -101,13 +125,16 @@ class MainActivity : ComponentActivity() {
             val remindersEnabled = appPreferences.remindersEnabled.first()
             reminderScheduler.apply(remindersEnabled)
             if (remindersEnabled && shouldAskNotificationPermission()) {
-                appPreferences.setNotificationPermissionAsked()
+                // Места нет — вопрос не запомнится, но приложение запускается
+                ignoringDiskErrors { appPreferences.setNotificationPermissionAsked() }
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
 
         // Обрабатываем OAuth-редирект при первом запуске через deep link
         handleOAuthIntent(intent)
+        // Ссылка обработана: иначе она разбиралась бы заново при каждом повороте
+        if (intent.data != null) setIntent(Intent(intent).setData(null))
 
         setContent {
             val themeMode by appPreferences.themeMode.collectAsState(initial = ThemeMode.SYSTEM)
@@ -164,6 +191,9 @@ class MainActivity : ComponentActivity() {
                             NavGraph(startDestination = startDestination)
                         }
 
+                        RestoreOverlay(restoreRunner)
+                        RestoreNoticeDialog()
+
                         // Окно с изменениями версии — один раз на версию (условие и его тесты
                         // в shouldShowWhatsNew)
                         val whatsNewShownFor by appPreferences.whatsNewShownFor
@@ -177,7 +207,9 @@ class MainActivity : ComponentActivity() {
                             WhatsNewDialog(
                                 onDismiss = {
                                     lifecycleScope.launch {
-                                        appPreferences.setWhatsNewShownFor(BuildConfig.VERSION_NAME)
+                                        ignoringDiskErrors {
+                                            appPreferences.setWhatsNewShownFor(BuildConfig.VERSION_NAME)
+                                        }
                                     }
                                 }
                             )
@@ -186,6 +218,16 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    /**
+     * Догоняющий бэкап: фоновая задача могла не доехать (прошивки с агрессивным энергосбережением
+     * морозят фон). Пока приложение открыто, помешать этому нельзя. Здесь, а не в onCreate: из
+     * недавних приложение возвращается к живому экрану, и onCreate не вызывается днями.
+     */
+    override fun onStart() {
+        super.onStart()
+        backupScheduler.triggerCatchUpBackupIfNeeded()
     }
 
     /**
@@ -205,7 +247,6 @@ class MainActivity : ComponentActivity() {
         val data = intent.data ?: return
         if (data.scheme != "carlog" || data.host != "oauth") return
 
-        val token = yandexAuthManager.parseTokenFromUri(data) ?: return
-        yandexAuthManager.saveToken(token)
+        yandexAuthManager.completeAuth(data)
     }
 }

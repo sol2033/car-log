@@ -81,7 +81,13 @@ data class StatisticsSettings(
      * одна дорогая авария делала «в месяц» бессмысленным. Цены машины среди категорий нет: в
      * содержание она не входит никогда.
      */
-    val upkeepExcludedCategories: Set<CostCategory> = DEFAULT_UPKEEP_EXCLUDED
+    val upkeepExcludedCategories: Set<CostCategory> = DEFAULT_UPKEEP_EXCLUDED,
+    /**
+     * Учёт «полного бака» в расходе топлива (после 1.5.0). Включён — в форме заправки есть
+     * переключатель «до полного», и расход считается от полного до полного; выключен —
+     * отметки игнорируются, расход показывается с погрешностью (§4.5 бизнес-логики)
+     */
+    val fullTankTracking: Boolean = true
 ) {
     companion object {
         val DEFAULT_UPKEEP_EXCLUDED: Set<CostCategory> = setOf(CostCategory.ACCIDENTS)

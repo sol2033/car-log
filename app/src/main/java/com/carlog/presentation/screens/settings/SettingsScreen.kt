@@ -1,5 +1,7 @@
 package com.carlog.presentation.screens.settings
 
+import com.carlog.presentation.components.ActionErrorToast
+import com.carlog.presentation.components.storedLabel
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
@@ -33,6 +35,7 @@ fun SettingsScreen(
     onNavigateToDiagnostics: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
+    ActionErrorToast(viewModel.actionErrors)
     val themeMode by viewModel.themeMode.collectAsState()
     val currency by viewModel.currency.collectAsState()
     val language by viewModel.language.collectAsState()
@@ -63,7 +66,6 @@ fun SettingsScreen(
             permissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
         }
     }
-    val scope = rememberCoroutineScope()
 
     Scaffold(
         topBar = {
@@ -71,7 +73,7 @@ fun SettingsScreen(
                 title = { Text(stringResource(R.string.settings_title)) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
                     }
                 }
             )
@@ -84,7 +86,7 @@ fun SettingsScreen(
                 .verticalScroll(rememberScrollState())
         ) {
             // === Тема ===
-            SettingsSection(title = "Внешний вид")
+            SettingsSection(title = stringResource(R.string.settings_appearance))
 
             ThemeSettingItem(
                 selectedTheme = themeMode,
@@ -94,22 +96,19 @@ fun SettingsScreen(
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 
             // === Язык ===
-            SettingsSection(title = "Язык")
+            SettingsSection(title = stringResource(R.string.settings_language_section))
 
             LanguageSettingItem(
                 selectedLanguage = language,
                 onLanguageSelected = { newLanguage ->
-                    scope.launch {
-                        viewModel.setLanguageAndWait(newLanguage)
-                        (context as? Activity)?.recreate()
-                    }
+                    viewModel.setLanguage(newLanguage) { (context as? Activity)?.recreate() }
                 }
             )
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 
             // === Валюта ===
-            SettingsSection(title = "Валюта")
+            SettingsSection(title = stringResource(R.string.settings_currency))
 
             CurrencySettingItem(
                 selectedCurrency = currency,
@@ -156,6 +155,8 @@ fun SettingsScreen(
                 },
                 modifier = Modifier.clickable { onRemindersToggle(!remindersEnabled) }
             )
+
+            WheelSettings(viewModel, remindersEnabled)
 
             // Единица — только когда учёт включён: без него объёмов масла нигде не видно
             if (oilConsumptionEnabled) {
@@ -210,7 +211,7 @@ fun SettingsScreen(
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 
             // === О приложении ===
-            SettingsSection(title = "О приложении")
+            SettingsSection(title = stringResource(R.string.settings_about))
 
             InfoItem(
                 label = stringResource(R.string.settings_version),
@@ -250,58 +251,61 @@ fun ThemeSettingItem(
 ) {
     var expanded by remember { mutableStateOf(false) }
 
-    ListItem(
-        headlineContent = { Text(stringResource(R.string.settings_theme)) },
-        supportingContent = { 
-            Text(when (selectedTheme) {
-                ThemeMode.LIGHT -> stringResource(R.string.theme_light)
-                ThemeMode.DARK -> stringResource(R.string.theme_dark)
-                ThemeMode.SYSTEM -> stringResource(R.string.theme_system)
-            })
-        },
-        modifier = Modifier.clickable { expanded = true }
-    )
+    // Меню привязано к общему контейнеру: без него оно открывалось не у своей строки
+    Box {
+        ListItem(
+            headlineContent = { Text(stringResource(R.string.settings_theme)) },
+            supportingContent = { 
+                Text(when (selectedTheme) {
+                    ThemeMode.LIGHT -> stringResource(R.string.theme_light)
+                    ThemeMode.DARK -> stringResource(R.string.theme_dark)
+                    ThemeMode.SYSTEM -> stringResource(R.string.theme_system)
+                })
+            },
+            modifier = Modifier.clickable { expanded = true }
+        )
 
-    DropdownMenu(
-        expanded = expanded,
-        onDismissRequest = { expanded = false }
-    ) {
-        DropdownMenuItem(
-            text = { Text(stringResource(R.string.theme_light)) },
-            onClick = {
-                onThemeSelected(ThemeMode.LIGHT)
-                expanded = false
-            },
-            trailingIcon = {
-                if (selectedTheme == ThemeMode.LIGHT) {
-                    RadioButton(selected = true, onClick = null)
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.theme_light)) },
+                onClick = {
+                    onThemeSelected(ThemeMode.LIGHT)
+                    expanded = false
+                },
+                trailingIcon = {
+                    if (selectedTheme == ThemeMode.LIGHT) {
+                        RadioButton(selected = true, onClick = null)
+                    }
                 }
-            }
-        )
-        DropdownMenuItem(
-            text = { Text(stringResource(R.string.theme_dark)) },
-            onClick = {
-                onThemeSelected(ThemeMode.DARK)
-                expanded = false
-            },
-            trailingIcon = {
-                if (selectedTheme == ThemeMode.DARK) {
-                    RadioButton(selected = true, onClick = null)
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.theme_dark)) },
+                onClick = {
+                    onThemeSelected(ThemeMode.DARK)
+                    expanded = false
+                },
+                trailingIcon = {
+                    if (selectedTheme == ThemeMode.DARK) {
+                        RadioButton(selected = true, onClick = null)
+                    }
                 }
-            }
-        )
-        DropdownMenuItem(
-            text = { Text(stringResource(R.string.theme_system)) },
-            onClick = {
-                onThemeSelected(ThemeMode.SYSTEM)
-                expanded = false
-            },
-            trailingIcon = {
-                if (selectedTheme == ThemeMode.SYSTEM) {
-                    RadioButton(selected = true, onClick = null)
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.theme_system)) },
+                onClick = {
+                    onThemeSelected(ThemeMode.SYSTEM)
+                    expanded = false
+                },
+                trailingIcon = {
+                    if (selectedTheme == ThemeMode.SYSTEM) {
+                        RadioButton(selected = true, onClick = null)
+                    }
                 }
-            }
-        )
+            )
+        }
     }
 }
 
@@ -312,29 +316,32 @@ fun CurrencySettingItem(
 ) {
     var expanded by remember { mutableStateOf(false) }
 
-    ListItem(
-        headlineContent = { Text(stringResource(R.string.settings_currency)) },
-        supportingContent = { Text("${selectedCurrency.symbol} - ${selectedCurrency.displayName}") },
-        modifier = Modifier.clickable { expanded = true }
-    )
+    // Меню привязано к общему контейнеру: без него оно открывалось не у своей строки
+    Box {
+        ListItem(
+            headlineContent = { Text(stringResource(R.string.settings_currency)) },
+            supportingContent = { Text("${selectedCurrency.symbol} - ${storedLabel(selectedCurrency.displayName)}") },
+            modifier = Modifier.clickable { expanded = true }
+        )
 
-    DropdownMenu(
-        expanded = expanded,
-        onDismissRequest = { expanded = false }
-    ) {
-        Currency.values().forEach { currency ->
-            DropdownMenuItem(
-                text = { Text("${currency.symbol} - ${currency.displayName}") },
-                onClick = {
-                    onCurrencySelected(currency)
-                    expanded = false
-                },
-                trailingIcon = {
-                    if (selectedCurrency == currency) {
-                        RadioButton(selected = true, onClick = null)
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            Currency.values().forEach { currency ->
+                DropdownMenuItem(
+                    text = { Text("${currency.symbol} - ${storedLabel(currency.displayName)}") },
+                    onClick = {
+                        onCurrencySelected(currency)
+                        expanded = false
+                    },
+                    trailingIcon = {
+                        if (selectedCurrency == currency) {
+                            RadioButton(selected = true, onClick = null)
+                        }
                     }
-                }
-            )
+                )
+            }
         }
     }
 }
@@ -346,62 +353,65 @@ fun LanguageSettingItem(
 ) {
     var expanded by remember { mutableStateOf(false) }
 
-    ListItem(
-        headlineContent = { Text(stringResource(R.string.settings_language_title)) },
-        supportingContent = { 
-            Text(when (selectedLanguage) {
-                "ru" -> "🇷🇺 Русский"
-                "en" -> "🇬🇧 English"
-                else -> "🇷🇺 Русский"
-            })
-        },
-        modifier = Modifier.clickable { expanded = true }
-    )
+    // Меню привязано к общему контейнеру: без него оно открывалось не у своей строки
+    Box {
+        ListItem(
+            headlineContent = { Text(stringResource(R.string.settings_language_title)) },
+            supportingContent = { 
+                Text(when (selectedLanguage) {
+                    "ru" -> "🇷🇺 Русский"
+                    "en" -> "🇬🇧 English"
+                    else -> "🇷🇺 Русский"
+                })
+            },
+            modifier = Modifier.clickable { expanded = true }
+        )
 
-    DropdownMenu(
-        expanded = expanded,
-        onDismissRequest = { expanded = false }
-    ) {
-        DropdownMenuItem(
-            text = { 
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("🇷🇺", fontSize = MaterialTheme.typography.titleLarge.fontSize)
-                    Text(stringResource(R.string.language_russian))
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            DropdownMenuItem(
+                text = { 
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("🇷🇺", fontSize = MaterialTheme.typography.titleLarge.fontSize)
+                        Text(stringResource(R.string.language_russian))
+                    }
+                },
+                onClick = {
+                    onLanguageSelected("ru")
+                    expanded = false
+                },
+                trailingIcon = {
+                    if (selectedLanguage == "ru") {
+                        RadioButton(selected = true, onClick = null)
+                    }
                 }
-            },
-            onClick = {
-                onLanguageSelected("ru")
-                expanded = false
-            },
-            trailingIcon = {
-                if (selectedLanguage == "ru") {
-                    RadioButton(selected = true, onClick = null)
+            )
+            DropdownMenuItem(
+                text = { 
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("🇬🇧", fontSize = MaterialTheme.typography.titleLarge.fontSize)
+                        Text("English")
+                    }
+                },
+                onClick = {
+                    onLanguageSelected("en")
+                    expanded = false
+                },
+                trailingIcon = {
+                    if (selectedLanguage == "en") {
+                        RadioButton(selected = true, onClick = null)
+                    }
                 }
-            }
-        )
-        DropdownMenuItem(
-            text = { 
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("🇬🇧", fontSize = MaterialTheme.typography.titleLarge.fontSize)
-                    Text("English")
-                }
-            },
-            onClick = {
-                onLanguageSelected("en")
-                expanded = false
-            },
-            trailingIcon = {
-                if (selectedLanguage == "en") {
-                    RadioButton(selected = true, onClick = null)
-                }
-            }
-        )
+            )
+        }
     }
 }
 
@@ -441,18 +451,25 @@ fun LinkItem(
                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
                 context.startActivity(intent)
             } catch (e: Exception) {
-                Toast.makeText(context, "Cannot open link", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, R.string.error_open_link, Toast.LENGTH_SHORT).show()
             }
         }
     )
 }
 
 private fun notificationsAllowed(context: android.content.Context): Boolean =
-    androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()
+    com.carlog.data.reminders.ReminderChannel.isAllowed(context)
 
 /** Системный экран уведомлений приложения: после отказа спросить из приложения уже нельзя */
 private fun openNotificationSettings(context: android.content.Context) {
-    val intent = android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+    val appAllowed = androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()
+    val intent = (if (appAllowed && com.carlog.data.reminders.ReminderChannel.isMuted(context)) {
+        // Выключен один канал — сразу на него: на общем экране его ещё надо найти
+        android.content.Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+            .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, com.carlog.data.reminders.ReminderChannel.ID)
+    } else {
+        android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+    })
         .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
         .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
     runCatching { context.startActivity(intent) }

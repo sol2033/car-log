@@ -1,5 +1,7 @@
 package com.carlog.presentation.screens.cardetail
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
@@ -15,14 +17,18 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.DialogProperties
 import com.carlog.R
+import com.carlog.presentation.components.ConfirmDeleteDialog
+import com.carlog.presentation.components.EntryDialogProperties
+import com.carlog.presentation.components.rememberTapSource
 import com.carlog.domain.model.CarValuation
 import com.carlog.util.DateUtils
 import com.carlog.util.PickerDates
 import com.carlog.util.formatCurrency
 import java.time.format.DateTimeFormatter
 import com.carlog.presentation.components.MoneyVisualTransformation
+import com.carlog.util.UiText
+import com.carlog.presentation.components.text
 
 private val valuationDateFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("dd.MM.yyyy")
 
@@ -121,21 +127,13 @@ fun MarketValueSection(
     }
 
     pendingDelete?.let { valuation ->
-        AlertDialog(
-            onDismissRequest = { pendingDelete = null },
-            title = { Text(stringResource(R.string.valuation_delete_title)) },
-            text = {
-                Text(stringResource(R.string.valuation_delete_text, formatValuationDate(valuation.date), formatCurrency(valuation.ownEstimate)))
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    onDelete(valuation)
-                    pendingDelete = null
-                }) { Text(stringResource(R.string.delete)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingDelete = null }) { Text(stringResource(R.string.cancel)) }
-            }
+        ConfirmDeleteDialog(
+            title = stringResource(R.string.valuation_delete_title),
+            text = stringResource(
+                R.string.valuation_delete_text, formatValuationDate(valuation.date), formatCurrency(valuation.ownEstimate)
+            ),
+            onConfirm = { onDelete(valuation) },
+            onDismiss = { pendingDelete = null }
         )
     }
 }
@@ -153,20 +151,23 @@ fun ValuationFormDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        // Тап мимо окна не должен молча выбрасывать набранные суммы — только «Отмена»
-        properties = DialogProperties(dismissOnClickOutside = false),
+        properties = EntryDialogProperties,
         title = {
             Text(stringResource(if (state.original == null) R.string.valuation_form_title_new else R.string.valuation_form_title_edit))
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 OutlinedTextField(
                     value = formatValuationDate(state.dateMillis),
                     onValueChange = {},
                     readOnly = true,
+                    interactionSource = rememberTapSource { showDatePicker = true },
                     label = { Text(stringResource(R.string.valuation_date)) },
                     isError = state.dateError != null,
-                    supportingText = state.dateError?.let { { Text(it) } },
+                    supportingText = state.dateError?.let { { Text(it.text()) } },
                     trailingIcon = {
                         IconButton(onClick = { showDatePicker = true }) {
                             Icon(Icons.Default.CalendarToday, contentDescription = stringResource(R.string.select_date))
@@ -210,7 +211,7 @@ fun ValuationFormDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 state.saveError?.let {
-                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    Text(it.text(), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
             }
         },
@@ -232,7 +233,7 @@ fun ValuationFormDialog(
                         onChange { it.copy(dateMillis = PickerDates.fromPicker(picked, it.dateMillis), dateError = null) }
                     }
                     showDatePicker = false
-                }) { Text("OK") }
+                }) { Text(stringResource(R.string.ok)) }
             },
             dismissButton = {
                 TextButton(onClick = { showDatePicker = false }) { Text(stringResource(R.string.cancel)) }
@@ -247,7 +248,7 @@ fun ValuationFormDialog(
 private fun MoneyField(
     value: String,
     label: String,
-    error: String?,
+    error: UiText?,
     onValueChange: (String) -> Unit,
     modifier: Modifier = Modifier,
     supporting: String? = null
@@ -257,7 +258,7 @@ private fun MoneyField(
         onValueChange = onValueChange,
         label = { Text(label) },
         isError = error != null,
-        supportingText = (error ?: supporting)?.let { { Text(it) } },
+        supportingText = (error?.text() ?: supporting)?.let { { Text(it) } },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         visualTransformation = MoneyVisualTransformation,
         singleLine = true,

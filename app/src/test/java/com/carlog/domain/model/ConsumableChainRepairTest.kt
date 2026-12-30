@@ -46,6 +46,20 @@ class ConsumableChainRepairTest {
         updatedAt = 0L
     )
 
+    /** BUG-251 */
+    @Test
+    fun `введённая заново в давнем ТО позиция сохраняет снятие и замер прежней`() {
+        val removed = consumable(1, isActive = false, installationMileage = 50_000, replacementMileage = 58_000, replacementDate = 58)
+            .copy(oilLevelDropMl = 500)
+        val next = consumable(2, installationMileage = 60_000, installationDate = 60)
+        val plan = ConsumableChainRepair.insertPlan(listOf(next), removed.category, 50_000, 0)
+        val fixed = ConsumableChainRepair.insteadOf(plan, removed, 50_000)
+        assertEquals(listOf(58_000, 500), listOf(fixed.replacementMileage, fixed.oilLevelDropMl))
+        assertEquals("ТО сдвинули за снятие", plan, ConsumableChainRepair.insteadOf(plan, removed, 59_000))
+        val active = ConsumableChainRepair.insertPlan(emptyList(), removed.category, 50_000, 0)
+        assertEquals(active, ConsumableChainRepair.insteadOf(active, removed, 50_000))
+    }
+
     // region reactivationTarget
 
     @Test
@@ -539,4 +553,111 @@ class ConsumableChainRepairTest {
     }
 
     // endregion
+
+    // region BUG-035: ответ об уровне масла относится к замене
+
+    @Test
+    fun `отменённая замена забирает с собой ответ об уровне`() {
+        val replaced = consumable(1, isActive = false, replacementMileage = 10, replacementDate = 10)
+
+        val byMl = ConsumableChainRepair.reactivated(replaced.copy(oilLevelDropMl = 500), 9)
+        val byDipstick = ConsumableChainRepair.reactivated(replaced.copy(oilLevelDropFraction = 0.5), 9)
+
+        assertNull(byMl.oilLevelDropMl)
+        assertNull(byDipstick.oilLevelDropFraction)
+    }
+
+    @Test
+    fun `сдвиг замены ответ об уровне сохраняет`() {
+        val old = consumable(
+            1, isActive = false, installationDate = 1, installationMileage = 1_000,
+            replacementDate = 10, replacementMileage = 10_000
+        ).copy(oilLevelDropMl = 500)
+        val current = consumable(2, installationDate = 10, installationMileage = 10_000)
+        fun moved(date: Long, mileage: Int) = ConsumableChainRepair.editPlan(
+            listOf(old, current), current,
+            current.copy(installationDate = date, installationMileage = mileage), updatedAt = 99
+        ).first { it.id == 1L }
+
+        assertEquals(500, moved(12, 12_000).oilLevelDropMl)
+        assertEquals(12_000, moved(12, 12_000).replacementMileage)
+        // Новую установку увели раньше старой: старое масло снова текущее
+        assertNull(moved(0, 500).oilLevelDropMl)
+    }
+
+    @Test
+    fun `починка активности убирает ответ у ставшего текущим`() {
+        val stale = consumable(1, installationDate = 1, installationMileage = 1_000)
+        val fresh = consumable(
+            2, isActive = false, installationDate = 10, installationMileage = 10_000,
+            replacementDate = 20, replacementMileage = 20_000
+        ).copy(oilLevelDropMl = 500)
+
+        val repaired = ConsumableChainRepair.repairActivity(listOf(stale, fresh), updatedAt = 99)
+
+        assertNull(repaired.first { it.id == 2L && it.isActive }.oilLevelDropMl)
+    }
+
+    // endregion
+
+    // region BUG-040: удаление из середины цепочки
+
+    private fun link(id: Long, at: Int, until: Int?) = consumable(
+        id, isActive = until == null, installationDate = at.toLong(), installationMileage = at,
+        replacementDate = until?.toLong(), replacementMileage = until
+    )
+
+    @Test
+    fun `удалили среднее звено — предшественник заменён следующим`() {
+        val chain = listOf(link(1, 10, 20), link(2, 20, 30).copy(oilLevelDropMl = 300), link(3, 30, null))
+
+        val changed = ConsumableChainRepair.relinkOnDelete(chain, listOf(chain[1]), 99).single()
+
+        assertEquals(1L, changed.id)
+        assertEquals(30, changed.replacementMileage)
+        assertEquals(30L, changed.replacementDate)
+        assertEquals("уровень к этой замене", 300, changed.oilLevelDropMl)
+        // Ради чего всё: теперь удаление третьего предлагает вернуть первый
+        val after = listOf(changed, chain[2])
+        assertEquals(1L, ConsumableChainRepair.restorableOnDelete(after, listOf(chain[2])).single().predecessor.id)
+    }
+
+    @Test
+    fun `удалённое звено никто не сменил — остаётся его замена`() {
+        val chain = listOf(link(1, 10, 20), link(2, 20, 30))
+        assertEquals(30, ConsumableChainRepair.relinkOnDelete(chain, listOf(chain[1]), 99).single().replacementMileage)
+    }
+
+    @Test
+    fun `удаление текущего и первого звена цепочку не трогает`() {
+        val chain = listOf(link(1, 10, 20), link(2, 20, null))
+        assertTrue(ConsumableChainRepair.relinkOnDelete(chain, listOf(chain[1]), 99).isEmpty())
+        assertTrue(ConsumableChainRepair.relinkOnDelete(chain, listOf(chain[0]), 99).isEmpty())
+    }
+
+    @Test
+    fun `на место удалённого в том же ТО встало новое — связь верна и так`() {
+        val chain = listOf(link(1, 10, 20), link(2, 20, 30), link(3, 30, null), link(4, 20, 30))
+        assertTrue(ConsumableChainRepair.relinkOnDelete(chain, listOf(chain[1]), 99).isEmpty())
+    }
+
+    // endregion
+
+    /** BUG-076: замер делали перед установкой преемника, а последним перед ней было забытое масло */
+    @Test
+    fun `вставленная задним числом замена забирает замер уровня`() {
+        val measured = consumable(
+            id = 1, isActive = false, installationDate = 10, installationMileage = 10_000,
+            replacementDate = 30, replacementMileage = 30_000
+        ).copy(oilLevelDropMl = 700)
+        val current = consumable(id = 2, installationDate = 30, installationMileage = 30_000)
+
+        val middle = ConsumableChainRepair.insertPlan(listOf(measured, current), measured.category, 20_000, 20)
+        assertEquals(700, middle.oilLevelDropMl)
+        assertEquals(listOf<Pair<Long, Int?>>(1L to null), middle.replaced.map { it.id to it.oilLevelDropMl })
+
+        val newest = ConsumableChainRepair.insertPlan(listOf(measured, current), measured.category, 40_000, 40)
+        assertNull("у новейшего масла замера ещё нет", newest.oilLevelDropMl)
+        assertEquals(listOf(2L), newest.replaced.map { it.id })
+    }
 }

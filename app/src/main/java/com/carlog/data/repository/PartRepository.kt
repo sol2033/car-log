@@ -3,7 +3,9 @@ package com.carlog.data.repository
 import com.carlog.data.local.DbTransaction
 import com.carlog.data.local.dao.AccidentDao
 import com.carlog.data.local.dao.BreakdownDao
+import com.carlog.data.local.dao.ConsumableDao
 import com.carlog.data.local.dao.PartDao
+import com.carlog.domain.model.EventRemoval
 import com.carlog.domain.model.Part
 import com.carlog.domain.model.PartBreakSplit
 import com.carlog.util.FileHelper
@@ -19,6 +21,7 @@ class PartRepository @Inject constructor(
     private val partDao: PartDao,
     private val breakdownDao: BreakdownDao,
     private val accidentDao: AccidentDao,
+    private val consumableDao: ConsumableDao,
     private val transaction: DbTransaction
 ) {
     fun getPartsByCarId(carId: Long): Flow<List<Part>> =
@@ -38,7 +41,46 @@ class PartRepository @Inject constructor(
     
     suspend fun updatePart(part: Part) =
         partDao.updatePart(part)
+
+    /**
+     * Правка запчасти на её собственном экране: вместе с ценой сдвигается стоимость обслуживания
+     * ([EventRemoval.withPositionCost]) или ДТП ([EventRemoval.withPartPrice]), в которое она
+     * входит. Формы самих событий сюда не ходят — они пишут свою стоимость целиком.
+     */
+    suspend fun updatePartFromCard(part: Part) = transaction.run {
+        val oldPrice = partDao.getPartById(part.id).firstOrNull()?.price ?: part.price
+        partDao.updatePart(part)
+        if (oldPrice != part.price) {
+            val carParts = partDao.getPartsByCarId(part.carId).firstOrNull().orEmpty()
+            val carConsumables = consumableDao.getConsumablesByCarId(part.carId).firstOrNull().orEmpty()
+            breakdownDao.getBreakdownsByCarId(part.carId).firstOrNull().orEmpty()
+                .filter { it.installedPartIds?.contains(part.id) == true }
+                .forEach { event ->
+                    val positionsCost =
+                        carParts.filter { it.id in event.installedPartIds.orEmpty() }.sumOf { it.price } +
+                            carConsumables.filter { it.id in event.linkedConsumableIds.orEmpty() }.sumOf { it.cost ?: 0.0 }
+                    breakdownDao.updateBreakdown(
+                        EventRemoval.withPositionCost(event, oldPrice, part.price, positionsCost, part.updatedAt)
+                    )
+                }
+            accidentDao.getAccidentsByCarId(part.carId).firstOrNull().orEmpty()
+                .filter { it.installedPartIds?.contains(part.id) == true }
+                .forEach { accident ->
+                    val partsCost = carParts.filter { it.id in accident.installedPartIds.orEmpty() }.sumOf { it.price }
+                    accidentDao.updateAccident(
+                        EventRemoval.withPartPrice(accident, oldPrice, part.price, partsCost, part.updatedAt)
+                    )
+                }
+        }
+    }
     
+    /** Входит ли запчасть в ТО, ремонт или ДТП: тогда её деньги считаются в стоимости события */
+    suspend fun isPartOfEvent(part: Part): Boolean =
+        breakdownDao.getBreakdownsByCarId(part.carId).firstOrNull().orEmpty()
+            .any { it.installedPartIds?.contains(part.id) == true } ||
+            accidentDao.getAccidentsByCarId(part.carId).firstOrNull().orEmpty()
+                .any { it.installedPartIds?.contains(part.id) == true }
+
     /**
      * Отметить поломку [brokenCount] штук позиции (§4.2.2 бизнес-логики).
      *
@@ -105,8 +147,11 @@ class PartRepository @Inject constructor(
         // Ссылку на удалённую запчасть надо убрать из событий: FK тут нет, и повисшая
         // ссылка ломала форму обслуживания — список запчастей включался по ней и выходил
         // пустым, после чего валидация не давала сохранить запись вообще
-        detachFromEvents(part)
-        partDao.deletePart(part)
+        // Обе записи — одной транзакцией: иначе при сбое запчасть оставалась без события
+        transaction.run {
+            detachFromEvents(part)
+            partDao.deletePart(part)
+        }
         // Фото принадлежат только этой записи — удаляем вместе с ней, иначе файлы
         // остаются в хранилище навсегда и раздувают бэкапы. После записи в базу:
         // если удаление сорвалось, у оставшейся запчасти фото на месте

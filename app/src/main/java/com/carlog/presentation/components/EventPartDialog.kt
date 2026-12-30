@@ -1,5 +1,7 @@
 package com.carlog.presentation.components
 
+import androidx.compose.foundation.clickable
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -42,29 +44,42 @@ fun EventPartDialog(
     showVisibilityToggle: Boolean = false,
     showTypeToggle: Boolean = false
 ) {
-    var name by remember { mutableStateOf(initial?.name ?: "") }
-    var manufacturer by remember { mutableStateOf(initial?.manufacturer ?: "") }
-    var partNumber by remember { mutableStateOf(initial?.partNumber ?: "") }
-    var priceInput by remember {
+    var name by rememberSaveable { mutableStateOf(initial?.name ?: "") }
+    var manufacturer by rememberSaveable { mutableStateOf(initial?.manufacturer ?: "") }
+    var partNumber by rememberSaveable { mutableStateOf(initial?.partNumber ?: "") }
+    var priceInput by rememberSaveable(stateSaver = QuantityPriceInputSaver) {
         mutableStateOf(QuantityPriceInput.fromSaved(initial?.price, initial?.quantity ?: 1))
     }
-    var notes by remember { mutableStateOf(initial?.notes ?: "") }
-    var photos by remember { mutableStateOf(initial?.photosPaths ?: emptyList()) }
-    var showInPartsList by remember { mutableStateOf(initial?.showInPartsList ?: true) }
-    var maintenanceType by remember {
+    var notes by rememberSaveable { mutableStateOf(initial?.notes ?: "") }
+    var photos by rememberSaveable { mutableStateOf(initial?.photosPaths ?: emptyList()) }
+    var showInPartsList by rememberSaveable { mutableStateOf(initial?.showInPartsList ?: true) }
+    var maintenanceType by rememberSaveable {
         mutableStateOf(initial?.maintenanceType ?: MaintenanceType.REPAIR)
     }
 
-    var nameTouched by remember { mutableStateOf(false) }
-    var priceTouched by remember { mutableStateOf(false) }
+    var nameTouched by rememberSaveable { mutableStateOf(false) }
+    var priceTouched by rememberSaveable { mutableStateOf(false) }
 
     val priceValue = priceInput.total
     val nameError = nameTouched && name.isBlank()
-    val priceError = priceTouched && (priceValue == null || priceValue <= 0)
-    val canConfirm = name.isNotBlank() && priceValue != null && priceValue > 0
+    // Ноль допустим: деталь подарили или поставили по гарантии
+    val priceError = priceTouched && (priceValue == null || priceValue < 0)
+    val canConfirm = name.isNotBlank() && priceValue != null && priceValue >= 0
+
+    // Файл копируется в хранилище сразу при выборе. Закрыли окно без сохранения — добавленные
+    // здесь файлы ничьи; фото, убранные из позиции, наоборот, остаются при ней
+    val saved = initial?.photosPaths.orEmpty()
+    val dismiss = {
+        (photos - saved.toSet()).forEach(onPhotoDiscarded)
+        onDismiss()
+    }
+
+    // Второе касание, пока окно закрывается, добавляло вторую такую же позицию
+    var confirmed by remember { mutableStateOf(false) }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = dismiss,
+        properties = EntryDialogProperties,
         title = {
             Text(
                 stringResource(
@@ -120,22 +135,7 @@ fun EventPartDialog(
                 // Ремонт или тюнинг — у каждой позиции свой: за один заезд могут и починить
                 // сломанное, и поставить допоборудование
                 if (showTypeToggle) {
-                    Text(
-                        text = stringResource(R.string.event_part_type),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                        PART_TYPES.forEachIndexed { index, type ->
-                            SegmentedButton(
-                                selected = maintenanceType == type,
-                                onClick = { maintenanceType = type },
-                                shape = SegmentedButtonDefaults.itemShape(index, PART_TYPES.size)
-                            ) {
-                                Text(type.getDisplayName())
-                            }
-                        }
-                    }
+                    PartTypeSelector(maintenanceType) { maintenanceType = it }
                 }
 
                 OutlinedTextField(
@@ -148,7 +148,9 @@ fun EventPartDialog(
 
                 if (showVisibilityToggle) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showInPartsList = !showInPartsList },
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Checkbox(
@@ -182,7 +184,7 @@ fun EventPartDialog(
                     onAdd = { path -> photos = photos + path },
                     onRemove = { path ->
                         photos = photos - path
-                        onPhotoDiscarded(path)
+                        if (path !in saved) onPhotoDiscarded(path)
                     },
                     tileSize = 72.dp
                 )
@@ -192,6 +194,9 @@ fun EventPartDialog(
             TextButton(
                 enabled = canConfirm,
                 onClick = {
+                    if (confirmed) return@TextButton
+                    confirmed = true
+                    (saved - photos.toSet()).forEach(onPhotoDiscarded)
                     onConfirm(
                         EventPart(
                             name = name.trim(),
@@ -212,11 +217,39 @@ fun EventPartDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = dismiss) {
                 Text(stringResource(R.string.cancel))
             }
         }
     )
+}
+
+/**
+ * «Тип работы» запчасти — в окне позиции и под общей суммой запчастей. ТО есть среди вариантов,
+ * только пока оно и выбрано: у старой записи нельзя молча показать другой тип.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PartTypeSelector(selected: MaintenanceType, onSelect: (MaintenanceType) -> Unit) {
+    val types = if (selected in PART_TYPES) PART_TYPES else listOf(selected) + PART_TYPES
+    Column {
+        Text(
+            text = stringResource(R.string.event_part_type),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary
+        )
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            types.forEachIndexed { index, type ->
+                SegmentedButton(
+                    selected = selected == type,
+                    onClick = { onSelect(type) },
+                    shape = SegmentedButtonDefaults.itemShape(index, types.size)
+                ) {
+                    Text(maintenanceTypeLabel(type))
+                }
+            }
+        }
+    }
 }
 
 /** Типы, которые может иметь запчасть события. ТО задаётся расходниками, а не запчастью */

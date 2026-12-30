@@ -1,5 +1,9 @@
 package com.carlog.presentation.screens.parts
 
+import com.carlog.presentation.components.ListWithFabPadding
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import com.carlog.util.PickerDates
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -11,6 +15,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
@@ -21,10 +26,17 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import coil.compose.AsyncImage
 import com.carlog.R
+import com.carlog.presentation.components.ConfirmDeleteDialog
+import com.carlog.presentation.components.EntryDialogProperties
+import com.carlog.presentation.components.rememberTapSource
+import com.carlog.util.formatNumber
+import com.carlog.util.formatCurrency
+import com.carlog.presentation.components.ActionErrorToast
 import com.carlog.presentation.components.AttachmentsRow
 import com.carlog.domain.model.Part
 import java.text.SimpleDateFormat
 import java.util.*
+import com.carlog.presentation.components.text
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -35,6 +47,7 @@ fun PartsScreen(
     onNavigateToPartDetail: (Long, Long) -> Unit,
     viewModel: PartsViewModel = hiltViewModel()
 ) {
+    ActionErrorToast(viewModel.actionErrors)
     val uiState by viewModel.uiState.collectAsState()
     
     Scaffold(
@@ -90,7 +103,7 @@ fun PartsScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = uiState.error ?: stringResource(R.string.error_loading),
+                            text = uiState.error?.text() ?: stringResource(R.string.error_loading),
                             color = MaterialTheme.colorScheme.error
                         )
                     }
@@ -102,24 +115,34 @@ fun PartsScreen(
                     )
                 }
                 else -> {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    // Новый порядок — список с начала: с ключами по id LazyColumn держался бы
+                    // за прежнюю верхнюю запись, где бы она теперь ни оказалась
+                    // Имена, а не сами объекты: их hashCode после выгрузки процесса другой,
+                    // и сохранённые прокрутка и ввод в окне поломки не нашлись бы
+                    key(
+                        uiState.filter::class.java.name,
+                        uiState.sortOrder::class.java.name,
+                        uiState.sortDirection.name
                     ) {
-                        items(
-                            items = uiState.parts,
-                            key = { it.id }
-                        ) { part ->
-                            PartCard(
-                                part = part,
-                                currentCarMileage = uiState.currentCarMileage,
-                                onPartClick = { onNavigateToPartDetail(carId, part.id) },
-                                onDeleteClick = { viewModel.deletePart(part) },
-                                onMarkAsBroken = { date, mileage, count ->
-                                    viewModel.markPartAsBroken(part, date, mileage, count)
-                                }
-                            )
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = ListWithFabPadding,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            items(
+                                items = uiState.parts,
+                                key = { it.id }
+                            ) { part ->
+                                PartCard(
+                                    part = part,
+                                    currentCarMileage = uiState.currentCarMileage,
+                                    onPartClick = { onNavigateToPartDetail(carId, part.id) },
+                                    onDeleteClick = { viewModel.deletePart(part) },
+                                    onMarkAsBroken = { date, mileage, count ->
+                                        viewModel.markPartAsBroken(part, date, mileage, count)
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -129,7 +152,7 @@ fun PartsScreen(
 }
 
 @Composable
-private fun SortChips(
+internal fun SortChips(
     currentSortOrder: PartSortOrder,
     currentSortDirection: SortDirection,
     onSortOrderSelected: (PartSortOrder) -> Unit,
@@ -141,31 +164,39 @@ private fun SortChips(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        FilterChip(
-            selected = currentSortOrder == PartSortOrder.ByInstallDate,
-            onClick = { onSortOrderSelected(PartSortOrder.ByInstallDate) },
-            label = { Text(stringResource(R.string.sort_by_date)) },
-            leadingIcon = if (currentSortOrder == PartSortOrder.ByInstallDate) {
-                { Icon(Icons.Default.DateRange, null, Modifier.size(18.dp)) }
-            } else null
-        )
-        FilterChip(
-            selected = currentSortOrder == PartSortOrder.ByPrice,
-            onClick = { onSortOrderSelected(PartSortOrder.ByPrice) },
-            label = { Text(stringResource(R.string.sort_by_price)) },
-            leadingIcon = if (currentSortOrder == PartSortOrder.ByPrice) {
-                { Icon(Icons.Default.Info, null, Modifier.size(18.dp)) }
-            } else null
-        )
-        FilterChip(
-            selected = currentSortOrder == PartSortOrder.ByMileage,
-            onClick = { onSortOrderSelected(PartSortOrder.ByMileage) },
-            label = { Text(stringResource(R.string.sort_by_mileage)) },
-            leadingIcon = if (currentSortOrder == PartSortOrder.ByMileage) {
-                { Icon(Icons.Default.Star, null, Modifier.size(18.dp)) }
-            } else null
-        )
-        
+        // Прокручиваются только чипы: на узком экране они выталкивали кнопку направления за край
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FilterChip(
+                selected = currentSortOrder == PartSortOrder.ByInstallDate,
+                onClick = { onSortOrderSelected(PartSortOrder.ByInstallDate) },
+                label = { Text(stringResource(R.string.sort_by_date)) },
+                leadingIcon = if (currentSortOrder == PartSortOrder.ByInstallDate) {
+                    { Icon(Icons.Default.DateRange, null, Modifier.size(18.dp)) }
+                } else null
+            )
+            FilterChip(
+                selected = currentSortOrder == PartSortOrder.ByPrice,
+                onClick = { onSortOrderSelected(PartSortOrder.ByPrice) },
+                label = { Text(stringResource(R.string.sort_by_price)) },
+                leadingIcon = if (currentSortOrder == PartSortOrder.ByPrice) {
+                    { Icon(Icons.Default.Info, null, Modifier.size(18.dp)) }
+                } else null
+            )
+            FilterChip(
+                selected = currentSortOrder == PartSortOrder.ByMileage,
+                onClick = { onSortOrderSelected(PartSortOrder.ByMileage) },
+                label = { Text(stringResource(R.string.sort_by_mileage)) },
+                leadingIcon = if (currentSortOrder == PartSortOrder.ByMileage) {
+                    { Icon(Icons.Default.Star, null, Modifier.size(18.dp)) }
+                } else null
+            )
+        }
+
         // Кнопка переключения направления сортировки
         IconButton(onClick = onToggleSortDirection) {
             Icon(
@@ -175,9 +206,9 @@ private fun SortChips(
                     Icons.Default.KeyboardArrowUp
                 },
                 contentDescription = if (currentSortDirection == SortDirection.DESCENDING) {
-                    "По убыванию"
+                    stringResource(R.string.sort_descending)
                 } else {
-                    "По возрастанию"
+                    stringResource(R.string.sort_ascending)
                 },
                 tint = MaterialTheme.colorScheme.primary
             )
@@ -276,7 +307,8 @@ private fun PartCard(
     onMarkAsBroken: (date: Long, mileage: Int, brokenCount: Int) -> Unit = { _, _, _ -> }
 ) {
     var showDeleteDialog by remember { mutableStateOf(false) }
-    var showMarkBrokenDialog by remember { mutableStateOf(false) }
+    // Saveable: поворот закрывал окно и стирал введённые дату, пробег и число штук
+    var showMarkBrokenDialog by rememberSaveable { mutableStateOf(false) }
     
     ElevatedCard(
         onClick = onPartClick,
@@ -287,7 +319,7 @@ private fun PartCard(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
@@ -414,7 +446,7 @@ private fun PartCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = "${part.installMileage} ${stringResource(R.string.km)}",
+                        text = stringResource(R.string.value_km, formatNumber(part.installMileage)),
                         style = MaterialTheme.typography.bodyMedium
                     )
                 }
@@ -447,7 +479,7 @@ private fun PartCard(
                             color = MaterialTheme.colorScheme.error
                         )
                         Text(
-                            text = "${part.breakdownMileage} ${stringResource(R.string.km)}",
+                            text = stringResource(R.string.value_km, formatNumber(part.breakdownMileage)),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.error
                         )
@@ -549,7 +581,7 @@ private fun PartCard(
             ) {
                 val totalCost = part.price + (part.servicePrice ?: 0.0)
                 Text(
-                    text = "₽%.2f".format(totalCost),
+                    text = formatCurrency(totalCost),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.Bold
@@ -579,41 +611,31 @@ private fun PartCard(
     }
     
     if (showDeleteDialog) {
-        AlertDialog(
-            onDismissRequest = { showDeleteDialog = false },
-            title = { Text(stringResource(R.string.delete_part_dialog_title)) },
-            text = { Text(stringResource(R.string.delete_part_dialog_message, part.name)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onDeleteClick()
-                        showDeleteDialog = false
-                    }
-                ) {
-                    Text(stringResource(R.string.delete))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDeleteDialog = false }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            }
+        ConfirmDeleteDialog(
+            title = stringResource(R.string.delete_part_dialog_title),
+            text = stringResource(R.string.delete_part_dialog_message, part.name),
+            onConfirm = onDeleteClick,
+            onDismiss = { showDeleteDialog = false }
         )
     }
     
     if (showMarkBrokenDialog) {
-        var breakdownDateMillis by remember { mutableStateOf(System.currentTimeMillis()) }
-        var breakdownMileage by remember { mutableStateOf("") }
-        var brokenCount by remember { mutableStateOf(part.quantity) }
-        var showDatePicker by remember { mutableStateOf(false) }
+        var breakdownDateMillis by rememberSaveable { mutableStateOf(System.currentTimeMillis()) }
+        var breakdownMileage by rememberSaveable { mutableStateOf("") }
+        // Сломаться раньше, чем поставлена, запчасть не может: ресурс вышел бы отрицательным
+        val belowInstall = breakdownMileage.toIntOrNull()?.let { it < part.installMileage } == true
+        var brokenCount by rememberSaveable { mutableStateOf(part.quantity) }
+        var showDatePicker by rememberSaveable { mutableStateOf(false) }
         
         val dateFormat = SimpleDateFormat("dd.MM.yyyy", Locale.getDefault())
         
         AlertDialog(
             onDismissRequest = { showMarkBrokenDialog = false },
+            properties = EntryDialogProperties,
             title = { Text(stringResource(R.string.mark_broken_dialog_title)) },
             text = {
                 Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     Text(stringResource(R.string.mark_broken_dialog_message, part.name))
@@ -623,6 +645,7 @@ private fun PartCard(
                         onValueChange = {},
                         label = { Text(stringResource(R.string.breakdown_date_label)) },
                         readOnly = true,
+                        interactionSource = rememberTapSource { showDatePicker = true },
                         trailingIcon = {
                             IconButton(onClick = { showDatePicker = true }) {
                                 Icon(Icons.Filled.DateRange, contentDescription = stringResource(R.string.select_date))
@@ -635,6 +658,10 @@ private fun PartCard(
                         value = breakdownMileage,
                         onValueChange = { breakdownMileage = it.filter { char -> char.isDigit() } },
                         label = { Text(stringResource(R.string.breakdown_mileage_label)) },
+                        isError = belowInstall,
+                        supportingText = if (belowInstall) {
+                            { Text(stringResource(R.string.breakdown_mileage_below_install, part.installMileage)) }
+                        } else null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -650,12 +677,13 @@ private fun PartCard(
                 TextButton(
                     onClick = {
                         val mileage = breakdownMileage.toIntOrNull()
-                        if (mileage != null && mileage > 0) {
+                        // Флаг опущен первым касанием: второе, пока окно закрывается, делило запчасть ещё раз
+                        if (showMarkBrokenDialog && mileage != null && mileage > 0) {
                             onMarkAsBroken(breakdownDateMillis, mileage, brokenCount)
                             showMarkBrokenDialog = false
                         }
                     },
-                    enabled = breakdownMileage.toIntOrNull()?.let { it > 0 } == true
+                    enabled = breakdownMileage.toIntOrNull()?.let { it > 0 } == true && !belowInstall
                 ) {
                     Text(stringResource(R.string.mark))
                 }
@@ -723,8 +751,8 @@ private fun EmptyPartsState(
                 PartFilter.Broken -> stringResource(R.string.no_broken_parts)
                 PartFilter.OnlyAccident -> stringResource(R.string.no_accident_parts)
                 PartFilter.WithoutAccident -> stringResource(R.string.no_non_accident_parts)
-                PartFilter.Repair -> "Нет запчастей из ремонтов"
-                PartFilter.Tuning -> "Нет запчастей из тюнинга"
+                PartFilter.Repair -> stringResource(R.string.no_repair_parts)
+                PartFilter.Tuning -> stringResource(R.string.no_tuning_parts)
                 PartFilter.Hidden -> stringResource(R.string.no_hidden_parts)
             }
             

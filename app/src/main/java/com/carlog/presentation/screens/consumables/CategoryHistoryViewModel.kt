@@ -9,6 +9,9 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import com.carlog.R
+import com.carlog.util.UiText
+import com.carlog.util.toUiText
 
 enum class SortOrder {
     DATE_ASC,
@@ -23,7 +26,7 @@ sealed class CategoryHistoryUiState {
         val consumables: List<Consumable>,
         val sortOrder: SortOrder
     ) : CategoryHistoryUiState()
-    data class Error(val message: String) : CategoryHistoryUiState()
+    data class Error(val message: UiText) : CategoryHistoryUiState()
 }
 
 @HiltViewModel
@@ -66,12 +69,12 @@ class CategoryHistoryViewModel @Inject constructor(
                         sortOrder = order
                     )
                 }.catch { e ->
-                    _uiState.value = CategoryHistoryUiState.Error(e.message ?: "Ошибка загрузки")
+                    _uiState.value = CategoryHistoryUiState.Error(e.toUiText(R.string.error_loading))
                 }.collect { state ->
                     _uiState.value = state
                 }
             } catch (e: Exception) {
-                _uiState.value = CategoryHistoryUiState.Error(e.message ?: "Ошибка загрузки")
+                _uiState.value = CategoryHistoryUiState.Error(e.toUiText(R.string.error_loading))
             }
         }
     }

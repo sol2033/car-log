@@ -27,8 +27,10 @@ data class Refueling(
     val fuelType: String, // 92, 95, 95+, 100, Diesel, Methane, LPG
     val pricePerLiter: Double? = null,
     val totalCost: Double? = null,
-    // Устарело с 1.4.0: «полный бак» больше ни на что не влияет, колонка осталась в схеме
-    val isFullTank: Boolean = true,
+    // Заправлено «до полного» (вернулось после 1.5.0, настройка статистики машины): расход
+    // считается от полного бака до полного. С 1.4.0 по 1.5.0 поле не показывалось и стояло
+    // true у всех записей — миграция 31→32 обнулила его, верить тем значениям нельзя
+    val isFullTank: Boolean = false,
     val stationName: String? = null,
     // Устарело с 1.4.0: расход по отдельной заправке не считается (без «полного бака» его
     // не из чего получить честно) — средний считает FuelConsumptionCalculator
@@ -40,6 +42,17 @@ data class Refueling(
     // Общий пробег не делится между газом и бензином, без этого расход каждого приблизителен
     val fuelDistanceKm: Int? = null,
     val notes: String? = null,
+    // Куплено вместе с топливом. В totalCost не входит: иначе поехала бы цена литра
+    val additiveName: String? = null,
+    val additiveCost: Double? = null,
+    val adBlueLiters: Double? = null,
+    val adBlueCost: Double? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
-)
+) : java.io.Serializable {
+    /** Присадка и AdBlue */
+    val extrasCost: Double get() = (additiveCost ?: 0.0) + (adBlueCost ?: 0.0)
+
+    /** Все деньги заправки — для расходов. Цена топлива отдельно — в [totalCost] */
+    val spentCost: Double get() = (totalCost ?: 0.0) + extrasCost
+}

@@ -321,7 +321,9 @@ private fun RangeCard(state: ReportExportState, viewModel: ReportExportViewModel
 
             if (state.range == null) {
                 Text(
-                    stringResource(R.string.report_range_invalid),
+                    stringResource(
+                        ReportFormRules.rangeError(state.rangeMode, state.mileageFrom, state.mileageTo)
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error
                 )

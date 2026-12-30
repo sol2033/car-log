@@ -1,5 +1,9 @@
 package com.carlog.presentation.screens.expenses
 
+import com.carlog.util.formatCurrency
+import com.carlog.presentation.components.ActionErrorToast
+import com.carlog.presentation.components.ListWithFabPadding
+import com.carlog.presentation.components.storedLabel
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -22,6 +26,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.carlog.R
+import com.carlog.util.formatNumber
+import com.carlog.presentation.components.MovedExpenseNote
 import com.carlog.domain.model.Expense
 import java.text.SimpleDateFormat
 import java.util.*
@@ -35,7 +41,9 @@ fun ExpensesScreen(
     onNavigateToExpenseDetail: (Long) -> Unit,
     viewModel: ExpensesViewModel = hiltViewModel()
 ) {
-    val expenses by viewModel.expenses.collectAsState()
+    ActionErrorToast(viewModel.actionErrors)
+    val sortedExpenses by viewModel.expenses.collectAsState()
+    val expenses = sortedExpenses.items.orEmpty()
     val sortType by viewModel.sortType.collectAsState()
     val expensesCount by viewModel.expensesCount.collectAsState()
     val totalCost by viewModel.totalCost.collectAsState()
@@ -55,7 +63,7 @@ fun ExpensesScreen(
                 actions = {
                     // Кнопка сортировки
                     IconButton(onClick = { showSortMenu = true }) {
-                        Icon(Icons.AutoMirrored.Filled.Sort, "Сортировка")
+                        Icon(Icons.AutoMirrored.Filled.Sort, stringResource(R.string.sort_action))
                     }
                     DropdownMenu(
                         expanded = showSortMenu,
@@ -140,11 +148,10 @@ fun ExpensesScreen(
         floatingActionButton = {
             FloatingActionButton(
                 onClick = { onNavigateToAddExpense(carId, null) },
-                containerColor = Color(0xFF2196F3) // Синий
             ) {
                 Icon(
                     imageVector = Icons.Default.Add,
-                    contentDescription = "Добавить расход"
+                    contentDescription = stringResource(R.string.add_expense)
                 )
             }
         }
@@ -154,57 +161,10 @@ fun ExpensesScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            // Статистика
-            if (expenses.isNotEmpty()) {
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer
-                    )
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.statistics_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        
-                        Spacer(modifier = Modifier.height(8.dp))
-                        
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            StatItem(
-                                label = "Всего расходов",
-                                value = "$expensesCount"
-                            )
-                            
-                            StatItem(
-                                label = "Общая стоимость",
-                                value = String.format("%.0f ₽", totalCost ?: 0.0),
-                                valueColor = Color(0xFF2196F3) // Синий
-                            )
-                        }
-                        
-                        if (averageCost != null) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            
-                            StatItem(
-                                label = "Средняя стоимость",
-                                value = String.format("%.0f ₽", averageCost)
-                            )
-                        }
-                    }
-                }
-            }
-            
             // Список расходов
-            if (expenses.isEmpty()) {
+            if (sortedExpenses.items == null) {
+                // Ещё грузится: «Нет записей» здесь было бы неправдой
+            } else if (expenses.isEmpty()) {
                 Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
@@ -220,24 +180,73 @@ fun ExpensesScreen(
                         )
                         Spacer(modifier = Modifier.height(16.dp))
                         Text(
-                            text = "Нет записей о расходах",
+                            text = stringResource(R.string.expenses_empty),
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "Нажмите + чтобы добавить",
+                            text = stringResource(R.string.tap_plus_to_add),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
             } else {
-                LazyColumn(
+                // Новая сортировка — новый список, с начала: по ключам записей он прокручивался
+                // бы вслед за той, что была наверху
+                key(sortedExpenses.sort) { LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
+                    contentPadding = ListWithFabPadding,
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    // Сводка листается вместе со списком — как у заправок: закреплённая, она на
+                    // низком экране не оставляла ему места
+                    item(key = "summary") {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer
+                            )
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.statistics_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                        
+                                Spacer(modifier = Modifier.height(8.dp))
+                        
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    StatItem(
+                                        label = stringResource(R.string.expenses_count),
+                                        value = "$expensesCount"
+                                    )
+                            
+                                    StatItem(
+                                        label = stringResource(R.string.total_cost),
+                                        value = formatCurrency(totalCost ?: 0.0),
+                                        valueColor = Color(0xFF2196F3) // Синий
+                                    )
+                                }
+                        
+                                if (averageCost != null) {
+                                    Spacer(modifier = Modifier.height(8.dp))
+                            
+                                    StatItem(
+                                        label = stringResource(R.string.report_repairs_average),
+                                        value = formatCurrency(averageCost ?: 0.0)
+                                    )
+                                }
+                            }
+                        }
+                    }
                     items(expenses, key = { it.id }) { expense ->
                         ExpenseCard(
                             expense = expense,
@@ -245,7 +254,7 @@ fun ExpensesScreen(
                             onDelete = { viewModel.deleteExpense(expense) }
                         )
                     }
-                }
+                } }
             }
         }
     }
@@ -325,7 +334,7 @@ private fun ExpenseCard(
                 Spacer(modifier = Modifier.height(4.dp))
                 
                 Text(
-                    text = expense.title ?: "Без названия",
+                    text = expense.title ?: stringResource(R.string.untitled),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -333,10 +342,11 @@ private fun ExpenseCard(
                 Spacer(modifier = Modifier.height(4.dp))
                 
                 Text(
-                    text = expense.category,
+                    text = storedLabel(expense.category),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                MovedExpenseNote(expense.category)
                 
                 Spacer(modifier = Modifier.height(4.dp))
                 
@@ -344,7 +354,7 @@ private fun ExpenseCard(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        text = "${expense.mileage} км",
+                        text = stringResource(R.string.value_km, formatNumber(expense.mileage)),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -361,7 +371,7 @@ private fun ExpenseCard(
                 Spacer(modifier = Modifier.height(4.dp))
                 
                 Text(
-                    text = String.format("%.0f ₽", expense.cost),
+                    text = formatCurrency(expense.cost),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = Color(0xFF2196F3)
@@ -374,7 +384,7 @@ private fun ExpenseCard(
             ) {
                 Icon(
                     imageVector = Icons.Default.Delete,
-                    contentDescription = "Удалить",
+                    contentDescription = stringResource(R.string.delete),
                     tint = MaterialTheme.colorScheme.error
                 )
             }

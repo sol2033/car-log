@@ -1,5 +1,6 @@
 package com.carlog.data.integrity
 
+import com.carlog.data.local.DbTransaction
 import com.carlog.data.local.dao.AccidentDao
 import com.carlog.data.local.dao.BreakdownDao
 import com.carlog.data.local.dao.CarDao
@@ -17,6 +18,9 @@ import kotlinx.coroutines.flow.firstOrNull
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.abs
+import com.carlog.R
+import com.carlog.util.UiText
+import com.carlog.util.UserMessageException
 
 /**
  * Поиск и точечное исправление следов бага редактирования (§16 технической документации).
@@ -32,11 +36,15 @@ class DataIntegrityChecker @Inject constructor(
     private val partDao: PartDao,
     private val breakdownDao: BreakdownDao,
     private val accidentDao: AccidentDao,
-    private val consumableDao: ConsumableDao
+    private val consumableDao: ConsumableDao,
+    private val transaction: DbTransaction
 ) {
 
     private companion object {
         const val MONEY_TOLERANCE = 0.01
+
+        /** Имена остатка на обоих языках: приложение могли переключить после первой привязки */
+        val REMAINDER_NAMES = setOf("Прочие запчасти", "Other parts")
     }
 
     suspend fun scan(): List<IntegrityFinding> {
@@ -159,11 +167,14 @@ class DataIntegrityChecker @Inject constructor(
         val consumableIds = breakdown.linkedConsumableIds.orEmpty()
         if (partIds.isEmpty() && consumableIds.isEmpty()) return@mapNotNull null
 
-        val partsSum = parts.filter { partIds.contains(it.id) }.sumOf { it.price }
+        // Записи, а не id: до 1.3.0 удалённая запчасть оставляла в событии свой id. Список из
+        // одних таких id — та же «общая сумма», и «привести» стирало бы настоящую трату
+        val linkedParts = parts.filter { partIds.contains(it.id) }
+        val partsSum = linkedParts.sumOf { it.price }
         val consumablesSum = consumables.filter { consumableIds.contains(it.id) }.sumOf { it.cost ?: 0.0 }
         val positionsSum = partsSum + consumablesSum
 
-        val mismatch = if (partIds.isNotEmpty()) {
+        val mismatch = if (linkedParts.isNotEmpty()) {
             abs(positionsSum - breakdown.partsCost) > MONEY_TOLERANCE
         } else {
             breakdown.partsCost < positionsSum - MONEY_TOLERANCE
@@ -234,12 +245,24 @@ class DataIntegrityChecker @Inject constructor(
 
     // === Точечные исправления ===
 
-    /** Привязывает запчасть к выбранному событию: её стоимость перестаёт считаться дважды */
-    suspend fun linkPartToEvent(partId: Long, candidate: EventCandidate) {
+    /**
+     * Привязывает запчасть к выбранному событию: её стоимость перестаёт считаться дважды.
+     *
+     * У события с запчастями «общей суммой» списка не было. Привязанная запчасть его открывает,
+     * и всё, что было в сумме сверх неё, выглядело бы расхождением — а «привести» его значило
+     * потерять расходы. Поэтому остаток становится отдельной позицией события.
+     *
+     * @param remainderName название этой позиции на языке приложения
+     */
+    suspend fun linkPartToEvent(partId: Long, candidate: EventCandidate, remainderName: String) = transaction.run {
         when (candidate.type) {
             EventType.BREAKDOWN -> {
-                val breakdown = breakdownDao.getBreakdownById(candidate.id).firstOrNull() ?: return
-                val ids = breakdown.installedPartIds.orEmpty() + partId
+                val breakdown = breakdownDao.getBreakdownById(candidate.id).firstOrNull() ?: return@run
+                if (partId in breakdown.installedPartIds.orEmpty()) return@run
+                val spentRemainderId = shrinkRemainder(breakdown, partId, remainderName)
+                val remainderId = remainderPart(breakdown, partId, remainderName)?.let { partDao.insertPart(it) }
+                val ids = breakdown.installedPartIds.orEmpty() - setOfNotNull(spentRemainderId) +
+                    listOfNotNull(partId, remainderId)
                 breakdownDao.updateBreakdown(
                     breakdown.copy(
                         installedPartIds = ids.distinct(),
@@ -249,7 +272,7 @@ class DataIntegrityChecker @Inject constructor(
             }
 
             EventType.ACCIDENT -> {
-                val accident = accidentDao.getAccidentById(candidate.id).firstOrNull() ?: return
+                val accident = accidentDao.getAccidentById(candidate.id).firstOrNull() ?: return@run
                 val ids = accident.installedPartIds.orEmpty() + partId
                 accidentDao.updateAccident(
                     accident.copy(
@@ -259,6 +282,55 @@ class DataIntegrityChecker @Inject constructor(
                 )
             }
         }
+    }
+
+    /**
+     * Вторая запчасть, привязанная к тому же событию, уже лежит в остатке, который создала первая:
+     * без этого она считалась дважды — сама и внутри «Прочих запчастей».
+     *
+     * @return id остатка, если он исчерпан и удалён
+     */
+    private suspend fun shrinkRemainder(breakdown: Breakdown, partId: Long, name: String): Long? {
+        val carParts = partDao.getPartsByCarId(breakdown.carId).firstOrNull().orEmpty()
+        val positions = carParts.filter { it.id in breakdown.installedPartIds.orEmpty() }
+        val linked = carParts.firstOrNull { it.id == partId } ?: return null
+        val rest = positions.firstOrNull {
+            !it.showInPartsList && it.photosPaths.isNullOrEmpty() && it.name in REMAINDER_NAMES + name
+        } ?: return null
+        // Вычитаем только то, чем позиции превысили бы стоимость события
+        val excess = positions.sumOf { it.price } + consumablesSum(breakdown) + linked.price - breakdown.partsCost
+        if (excess <= MONEY_TOLERANCE) return null
+        val left = rest.price - excess
+        if (left <= MONEY_TOLERANCE) {
+            partDao.deletePart(rest)
+            return rest.id
+        }
+        partDao.updatePart(rest.copy(price = left, updatedAt = System.currentTimeMillis()))
+        return null
+    }
+
+    private suspend fun consumablesSum(breakdown: Breakdown): Double =
+        consumableDao.getConsumablesByCarId(breakdown.carId).firstOrNull().orEmpty()
+            .filter { it.id in breakdown.linkedConsumableIds.orEmpty() }.sumOf { it.cost ?: 0.0 }
+
+    /** Запчасти «общей суммой» сверх привязываемой; null — у события уже есть список или остатка нет */
+    private suspend fun remainderPart(breakdown: Breakdown, partId: Long, name: String): Part? {
+        val carParts = partDao.getPartsByCarId(breakdown.carId).firstOrNull().orEmpty()
+        if (carParts.any { it.id in breakdown.installedPartIds.orEmpty() }) return null
+        val linked = carParts.firstOrNull { it.id == partId } ?: return null
+        val remainder = breakdown.partsCost - consumablesSum(breakdown) - linked.price
+        if (remainder <= MONEY_TOLERANCE) return null
+        return Part(
+            carId = breakdown.carId,
+            name = name,
+            installDate = breakdown.breakdownDate,
+            installMileage = breakdown.breakdownMileage,
+            installationType = linked.installationType,
+            price = remainder,
+            // Тип события: в статистике деньги остаются в той же категории, что и до привязки
+            maintenanceType = breakdown.maintenanceType,
+            showInPartsList = false
+        )
     }
 
     /**
@@ -288,6 +360,11 @@ class DataIntegrityChecker @Inject constructor(
     /** Заполняет дату и пробег покупки — без них средний пробег в день считается неверно */
     suspend fun setPurchaseInfo(carId: Long, purchaseDate: Long, purchaseMileage: Int) {
         val car = carDao.getCarByIdOnce(carId) ?: return
+        // Больше текущего пробег покупки не бывает; после удаления последней записи он ещё
+        // и стал бы пробегом машины (CarRepository.updateCarMileageAfterDelete)
+        if (purchaseMileage > car.currentMileage) {
+            throw UserMessageException(UiText(R.string.error_purchase_above_current))
+        }
         carDao.updateCar(
             car.copy(
                 purchaseDate = purchaseDate,
@@ -302,34 +379,28 @@ class DataIntegrityChecker @Inject constructor(
      *
      * Правит только то, что противоречит инварианту: сохранённые даты и пробеги замены,
      * которые возможны, остаются нетронутыми (см. `ConsumableChainRepair.repairActivity`).
+     *
+     * @return наибольший прежний пробег замены у исправленных записей: если машина держала
+     * пробег по нему, его надо пересчитать. null — таких не было
      */
-    suspend fun repairConsumableActivity(carId: Long, category: String) {
+    suspend fun repairConsumableActivity(carId: Long, category: String): Int? {
         val inCategory = consumableDao.getConsumablesByCarId(carId).firstOrNull().orEmpty()
             .filter { it.category == category }
-        ConsumableChainRepair.repairActivity(inCategory, System.currentTimeMillis())
-            .forEach { consumableDao.updateConsumable(it) }
+        val repaired = ConsumableChainRepair.repairActivity(inCategory, System.currentTimeMillis())
+        repaired.forEach { consumableDao.updateConsumable(it) }
+
+        val repairedIds = repaired.map { it.id }.toSet()
+        return inCategory.filter { it.id in repairedIds }.mapNotNull { it.replacementMileage }.maxOrNull()
     }
 
     /**
      * Оставляет активным расходник с наибольшим пробегом установки, остальные помечает
-     * заменёнными на его дату и пробег — как это делает штатная замена.
+     * заменёнными следующей за каждым установкой — как это делает штатная замена.
      */
     suspend fun keepSingleActiveConsumable(carId: Long, category: String) {
-        val active = consumableDao.getConsumablesByCarId(carId).firstOrNull().orEmpty()
-            .filter { it.isActive && it.category == category }
-        if (active.size < 2) return
-
-        val newest = active.maxByOrNull { it.installationMileage } ?: return
-        val now = System.currentTimeMillis()
-        active.filter { it.id != newest.id }.forEach { outdated ->
-            consumableDao.updateConsumable(
-                outdated.copy(
-                    isActive = false,
-                    replacementMileage = newest.installationMileage,
-                    replacementDate = newest.installationDate,
-                    updatedAt = now
-                )
-            )
-        }
+        val inCategory = consumableDao.getConsumablesByCarId(carId).firstOrNull().orEmpty()
+            .filter { it.category == category }
+        ConsumableChainRepair.keepSingleActive(inCategory, System.currentTimeMillis())
+            .forEach { consumableDao.updateConsumable(it) }
     }
 }

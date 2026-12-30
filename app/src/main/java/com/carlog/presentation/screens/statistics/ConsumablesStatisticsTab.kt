@@ -1,5 +1,8 @@
 package com.carlog.presentation.screens.statistics
 
+import com.carlog.util.formatCurrency
+import com.carlog.domain.model.CostDistributionItem
+import com.carlog.presentation.components.storedLabel
 import com.carlog.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.clickable
@@ -55,9 +58,14 @@ fun ConsumablesStatisticsTab(
                     Spacer(modifier = Modifier.height(8.dp))
                     
                     CategoryBarChart(
-                        data = statistics.categorySpending.take(8).mapIndexed { index, item ->
+                        data = statistics.categorySpending
+                            // Поле month здесь — название категории
+                            .map { CostDistributionItem(category = it.month, amount = it.amount, percentage = 0f) }
+                            // Хвост сворачиваем, а не отбрасываем: суммы на графике должны сходиться
+                            .foldTail(max = consumableColors.size, otherLabel = stringResource(R.string.report_other))
+                            .mapIndexed { index, item ->
                             CategoryBarData(
-                                label = item.month, // Using month field for category name
+                                label = storedLabel(item.category),
                                 value = item.amount.toFloat(),
                                 color = getConsumableColor(index)
                             )
@@ -80,9 +88,12 @@ fun ConsumablesStatisticsTab(
                     Spacer(modifier = Modifier.height(8.dp))
                     
                     SimplePieChart(
-                        data = statistics.categoryDistribution.take(7).mapIndexed { index, item ->
+                        data = statistics.categoryDistribution.foldTail(
+                            max = consumableColors.size,
+                            otherLabel = stringResource(R.string.report_other)
+                        ).mapIndexed { index, item ->
                             PieChartData(
-                                label = item.category,
+                                label = storedLabel(item.category),
                                 value = item.amount.toFloat(),
                                 color = getConsumableColor(index)
                             )
@@ -111,7 +122,7 @@ fun ConsumablesStatisticsTab(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = item.category,
+                                    text = storedLabel(item.category),
                                     style = MaterialTheme.typography.bodyMedium
                                 )
                                 Text(
@@ -159,16 +170,15 @@ fun ConsumablesStatisticsTab(
     }
 }
 
-@Composable
-private fun getConsumableColor(index: Int): Color {
-    val colors = listOf(
-        Color(0xFF00BCD4), // Cyan
-        Color(0xFF2196F3), // Blue
-        Color(0xFF3F51B5), // Indigo
-        Color(0xFF009688), // Teal
-        Color(0xFF4CAF50), // Green
-        Color(0xFFFF9800), // Orange
-        Color(0xFFFF5722)  // Deep Orange
-    )
-    return colors[index % colors.size]
-}
+private val consumableColors = listOf(
+    Color(0xFF00BCD4), // Cyan
+    Color(0xFF2196F3), // Blue
+    Color(0xFF3F51B5), // Indigo
+    Color(0xFF009688), // Teal
+    Color(0xFF4CAF50), // Green
+    Color(0xFFFF9800), // Orange
+    Color(0xFFFF5722), // Deep Orange
+    Color(0xFF9C27B0)  // Purple
+)
+
+private fun getConsumableColor(index: Int): Color = consumableColors[index % consumableColors.size]

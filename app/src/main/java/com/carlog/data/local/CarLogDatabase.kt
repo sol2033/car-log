@@ -16,6 +16,7 @@ import com.carlog.data.local.dao.OilTopUpDao
 import com.carlog.data.local.dao.PartDao
 import com.carlog.data.local.dao.RefuelingDao
 import com.carlog.data.local.dao.TollPaymentDao
+import com.carlog.data.local.dao.WheelDao
 import com.carlog.domain.model.Accident
 import com.carlog.domain.model.Breakdown
 import com.carlog.domain.model.Car
@@ -28,6 +29,10 @@ import com.carlog.domain.model.Part
 import com.carlog.domain.model.Refueling
 import com.carlog.domain.model.TollPayment
 import com.carlog.domain.model.CarValuation
+import com.carlog.domain.model.TreadMeasurement
+import com.carlog.domain.model.WheelItem
+import com.carlog.domain.model.WheelSet
+import com.carlog.domain.model.WheelUsage
 
 @Database(
     entities = [
@@ -42,9 +47,13 @@ import com.carlog.domain.model.CarValuation
         Fine::class,
         OilTopUp::class,
         TollPayment::class,
-        CarValuation::class
+        CarValuation::class,
+        WheelSet::class,
+        WheelItem::class,
+        WheelUsage::class,
+        TreadMeasurement::class
     ],
-    version = 31,
+    version = 34,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -61,6 +70,7 @@ abstract class CarLogDatabase : RoomDatabase() {
     abstract fun oilTopUpDao(): OilTopUpDao
     abstract fun tollPaymentDao(): TollPaymentDao
     abstract fun carValuationDao(): CarValuationDao
+    abstract fun wheelDao(): WheelDao
     abstract fun nameSuggestionDao(): NameSuggestionDao
     
     companion object {

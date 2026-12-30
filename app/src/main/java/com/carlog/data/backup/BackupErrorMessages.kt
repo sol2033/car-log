@@ -17,6 +17,7 @@ fun BackupErrorType.messageRes(): Int = when (this) {
     BackupErrorType.NOT_CONNECTED -> R.string.backup_error_not_connected
     BackupErrorType.UNAUTHORIZED -> R.string.backup_error_unauthorized
     BackupErrorType.QUOTA_EXCEEDED -> R.string.backup_error_quota
+    BackupErrorType.DEVICE_FULL -> R.string.backup_error_device_full
     BackupErrorType.NOT_FOUND -> R.string.backup_error_not_found
     BackupErrorType.UNKNOWN -> R.string.backup_error_unknown
 }

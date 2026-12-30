@@ -44,4 +44,4 @@ data class Breakdown(
     val notes: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
-)
+) : java.io.Serializable

@@ -7,17 +7,19 @@ import kotlin.math.max
 
 /**
  * Компактное форматирование числовых значений для осей и подписей графиков:
- * 1 200 -> "1.2k", 3 400 000 -> "3.4M". Это спасает ось Y от длинных
+ * 1 200 -> "1.2k", 3 450 000 -> "3.45M". Это спасает ось Y от длинных
  * чисел и наложений.
  */
 internal fun formatChartValue(value: Float): String {
     val absValue = abs(value)
     return when {
-        absValue >= 1_000_000f -> DecimalFormat("#.#").format(value / 1_000_000f) + "M"
+        absValue >= 1_000_000f -> DecimalFormat("#.##").format(value / 1_000_000f) + "M"
         absValue >= 1_000f -> DecimalFormat("#.#").format(value / 1_000f) + "k"
-        absValue >= 1f -> DecimalFormat("#").format(value)
+        absValue >= 10f -> DecimalFormat("#").format(value)
         value == 0f -> "0"
-        else -> DecimalFormat("#.#").format(value)
+        // Деления малой шкалы идут через доли: без десятых подписи повторялись (1, 2, 2, 3)
+        absValue >= 1f -> DecimalFormat("#.#").format(value)
+        else -> DecimalFormat("#.##").format(value)
     }
 }
 

@@ -14,7 +14,7 @@ data class WorkItem(
     val name: String,
     val cost: Double,
     val notes: String? = null
-)
+) : java.io.Serializable
 
 /** Итого по работам — эта сумма и есть стоимость работ обслуживания */
 fun List<WorkItem>.totalCost(): Double = sumOf { it.cost }

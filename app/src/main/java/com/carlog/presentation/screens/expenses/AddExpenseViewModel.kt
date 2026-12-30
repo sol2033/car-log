@@ -1,5 +1,12 @@
 package com.carlog.presentation.screens.expenses
 
+import com.carlog.util.FormEdits
+import com.carlog.util.launchToEnd
+import com.carlog.util.toMoneyInput
+import kotlinx.coroutines.flow.firstOrNull
+import com.carlog.util.restoredDraft
+import com.carlog.util.keepDraft
+import com.carlog.util.DraftFields
 import kotlinx.coroutines.CancellationException
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
@@ -17,6 +24,9 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import com.carlog.R
+import com.carlog.util.UiText
+import com.carlog.util.toUiText
 
 /**
  * ViewModel для добавления/редактирования прочего расхода
@@ -74,26 +84,37 @@ class AddExpenseViewModel @Inject constructor(
 
     // === Валидация ===
 
-    private val _dateError = MutableStateFlow<String?>(null)
-    val dateError: StateFlow<String?> = _dateError.asStateFlow()
+    private val _dateError = MutableStateFlow<UiText?>(null)
+    val dateError: StateFlow<UiText?> = _dateError.asStateFlow()
 
-    private val _mileageError = MutableStateFlow<String?>(null)
-    val mileageError: StateFlow<String?> = _mileageError.asStateFlow()
+    private val _mileageError = MutableStateFlow<UiText?>(null)
+    val mileageError: StateFlow<UiText?> = _mileageError.asStateFlow()
 
-    private val _titleError = MutableStateFlow<String?>(null)
-    val titleError: StateFlow<String?> = _titleError.asStateFlow()
+    private val _titleError = MutableStateFlow<UiText?>(null)
+    val titleError: StateFlow<UiText?> = _titleError.asStateFlow()
 
-    private val _categoryError = MutableStateFlow<String?>(null)
-    val categoryError: StateFlow<String?> = _categoryError.asStateFlow()
+    private val _categoryError = MutableStateFlow<UiText?>(null)
+    val categoryError: StateFlow<UiText?> = _categoryError.asStateFlow()
 
-    private val _costError = MutableStateFlow<String?>(null)
-    val costError: StateFlow<String?> = _costError.asStateFlow()
+    private val _costError = MutableStateFlow<UiText?>(null)
+    val costError: StateFlow<UiText?> = _costError.asStateFlow()
 
     private val _saveSuccess = MutableStateFlow(false)
     val saveSuccess: StateFlow<Boolean> = _saveSuccess.asStateFlow()
 
+    /** Есть ли что терять при выходе из формы */
+    val edits: FormEdits
+
     init {
-        if (expenseId != null) {
+        val draft = DraftFields()
+            .flows(_expense, _date, _mileage, _title, _category, _cost, _serviceName, _serviceAddress, _notes)
+        val restored = draft.restore(savedStateHandle.restoredDraft())
+        edits = savedStateHandle.keepDraft {
+            draft.snapshot().takeUnless { isSaving.value || (isEditMode && _expense.value == null) }
+        }
+        if (restored) {
+            // Форма уже заполнена черновиком: загрузка записи затёрла бы набранное
+        } else if (expenseId != null) {
             loadExpense(expenseId)
         } else {
             // Подставляем текущий пробег автомобиля
@@ -109,14 +130,15 @@ class AddExpenseViewModel @Inject constructor(
 
     private fun loadExpense(id: Long) {
         viewModelScope.launch {
-            expenseRepository.getExpenseById(id).collect { loadedExpense ->
+            // Один раз, а не подпиской: сохранение перечитывало бы форму
+            expenseRepository.getExpenseById(id).firstOrNull().let { loadedExpense ->
                 if (loadedExpense != null) {
                     _expense.value = loadedExpense
                     _date.value = loadedExpense.date
                     _mileage.value = loadedExpense.mileage.toString()
                     _title.value = loadedExpense.title ?: ""
                     _category.value = loadedExpense.category
-                    _cost.value = loadedExpense.cost.toString()
+                    _cost.value = loadedExpense.cost.toMoneyInput()
                     _serviceName.value = loadedExpense.serviceName ?: ""
                     _serviceAddress.value = loadedExpense.serviceAddress ?: ""
                     _notes.value = loadedExpense.notes ?: ""
@@ -195,8 +217,8 @@ class AddExpenseViewModel @Inject constructor(
      * и приложение падало вместе с набранной формой. Теперь форма остаётся на месте,
      * а пользователь видит, что запись не сохранена, и может попробовать ещё раз.
      */
-    private val _saveError = MutableStateFlow<String?>(null)
-    val saveError: StateFlow<String?> = _saveError.asStateFlow()
+    private val _saveError = MutableStateFlow<UiText?>(null)
+    val saveError: StateFlow<UiText?> = _saveError.asStateFlow()
 
     fun dismissSaveError() {
         _saveError.value = null
@@ -206,14 +228,14 @@ class AddExpenseViewModel @Inject constructor(
         if (_isSaving.value) return
         _isSaving.value = true
         _saveError.value = null
-        viewModelScope.launch {
+        viewModelScope.launchToEnd {
             try {
                 saveExpenseInternal()
             } catch (e: CancellationException) {
                 // Уход с экрана во время сохранения — не ошибка, отмену не глотаем
                 throw e
             } catch (e: Exception) {
-                _saveError.value = e.message ?: "Не удалось сохранить расход"
+                _saveError.value = e.toUiText(R.string.error_save_failed)
             } finally {
                 if (!_saveSuccess.value) _isSaving.value = false
             }
@@ -230,38 +252,42 @@ class AddExpenseViewModel @Inject constructor(
             var hasError = false
 
             if (_mileage.value.isBlank()) {
-                _mileageError.value = "Введите пробег"
+                _mileageError.value = UiText(R.string.error_enter_mileage)
                 hasError = true
             }
 
             val mileageValue = _mileage.value.toMileageOrNull()
             if (mileageValue == null && _mileage.value.isNotBlank()) {
-                _mileageError.value = "Введите корректное значение"
+                _mileageError.value = UiText(R.string.error_enter_number)
                 hasError = true
             }
 
             if (_title.value.isBlank()) {
-                _titleError.value = "Введите название"
+                _titleError.value = UiText(R.string.error_enter_name)
                 hasError = true
             }
 
             if (_category.value.isBlank()) {
-                _categoryError.value = "Выберите категорию"
+                _categoryError.value = UiText(R.string.error_pick_category)
                 hasError = true
             }
 
             if (_cost.value.isBlank()) {
-                _costError.value = "Введите стоимость"
+                _costError.value = UiText(R.string.error_enter_cost)
                 hasError = true
             }
 
             val costValue = _cost.value.toDecimalOrNull()
-            if (costValue == null && _cost.value.isNotBlank()) {
-                _costError.value = "Введите корректное значение"
+            if (_cost.value.isNotBlank() && (costValue == null || costValue < 0)) {
+                _costError.value = UiText(R.string.error_enter_number)
                 hasError = true
             }
 
             if (hasError) return
+
+            // Пробег до правки — сейчас: после записи прочитали бы уже новый, и пробег машины,
+            // который держался на этой записи, не пересчитался бы
+            val previousMileage = if (isEditMode) _expense.value?.mileage else null
 
             // Сохранение
             val expenseToSave = if (isEditMode) {
@@ -299,7 +325,7 @@ class AddExpenseViewModel @Inject constructor(
             // Обновляем пробег автомобиля
             // Уменьшили пробег записи — пробег машины пересчитывается, а не только растёт
             carRepository.updateCarMileageAfterEdit(
-                carId, if (isEditMode) _expense.value?.mileage else null, mileageValue
+                carId, previousMileage, mileageValue
             )
             
             // Уведомляем о изменении данных для резервного копирования

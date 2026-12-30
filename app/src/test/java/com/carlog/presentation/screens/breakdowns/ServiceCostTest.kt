@@ -85,4 +85,13 @@ class ServiceCostTest {
 
         assertEquals(3_500.5, value!!, 0.0001)
     }
+
+    /** Регрессия BUG-004: набранная до галочки сумма невидимо уходила в запись и в статистику */
+    @Test
+    fun `у гарантийного ремонта стоимости работ нет`() {
+        val general = state(useGeneralServiceCost = true, serviceCost = "5000").copy(isWarrantyRepair = true)
+        assertNull(general.calculatedServiceCost)
+        assertNull(state(workItems = works).copy(isWarrantyRepair = true).calculatedServiceCost)
+        assertEquals("сняли галочку — сумма вернулась", 5_000.0, general.copy(isWarrantyRepair = false).calculatedServiceCost!!, 0.0001)
+    }
 }

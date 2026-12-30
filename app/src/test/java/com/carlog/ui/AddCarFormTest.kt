@@ -3,6 +3,9 @@ package com.carlog.ui
 import android.app.Application
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -63,7 +66,7 @@ class AddCarFormTest {
 
     private var closed = false
 
-    private fun open(carId: Long? = null) {
+    private fun open(carId: Long? = null): AddCarViewModel {
         every { carRepository.getCarById(1) } returns flowOf(car)
         val viewModel = AddCarViewModel(
             carRepository, mockk<DataChangeNotifier>(relaxed = true), appPreferences,
@@ -71,6 +74,7 @@ class AddCarFormTest {
         )
         composeRule.setContent { AddCarScreen(onNavigateBack = { closed = true }, viewModel = viewModel) }
         composeRule.waitForIdle()
+        return viewModel
     }
 
     private fun save() {
@@ -87,9 +91,41 @@ class AddCarFormTest {
         save()
 
         field(R.string.car_brand_required).performScrollTo().assertIsDisplayed()
-        composeRule.onAllNodesWithTextCount("Обязательное поле").let { assertTrue("ошибок нет на экране", it > 0) }
+        composeRule.onAllNodesWithTextCount(text(R.string.error_required_field)).let { assertTrue("ошибок нет на экране", it > 0) }
         coVerify(exactly = 0) { carRepository.insertCar(any()) }
         assertTrue(!closed)
+    }
+
+    /** BUG-263: нажали кнопку внизу, а незаполненное поле наверху — форма молчала */
+    @Test
+    fun `сохранение кнопкой внизу возвращает к первому незаполненному полю`() {
+        open()
+        composeRule.onNode(hasText(text(R.string.save)) and hasClickAction()).performScrollTo()
+        field(R.string.car_brand_required).assertIsNotDisplayed()
+
+        composeRule.onNode(hasText(text(R.string.save)) and hasClickAction()).performClick()
+        composeRule.waitForIdle()
+
+        field(R.string.car_brand_required).assertIsDisplayed()
+    }
+
+    /** BUG-275: у электромобиля спрашивали литры двигателя */
+    @Test
+    fun `у электромобиля нет объёма двигателя`() {
+        val viewModel = open()
+        composeRule.onNodeWithText(text(R.string.engine_volume_label)).assertExists()
+        composeRule.runOnIdle { viewModel.updateFuelType(com.carlog.domain.model.CarOptions.ELECTRIC) }
+        composeRule.onNodeWithText(text(R.string.engine_volume_label)).assertDoesNotExist()
+        composeRule.onNodeWithText(text(R.string.car_battery_capacity_hint)).assertExists()
+    }
+
+    /** BUG-265: календарь открывался только маленькой иконкой, нажатие на само поле молчало */
+    @Test
+    fun `нажатие на поле даты открывает календарь`() {
+        open()
+        field(R.string.car_purchase_date).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(text(R.string.cancel)).assertExists()
     }
 
     @Test
@@ -104,12 +140,12 @@ class AddCarFormTest {
         // До 1.5.0 сохранялось молча, а синхронизация при запуске возвращала 100 000
         composeRule.onNodeWithText(text(R.string.lower_mileage_dialog_title)).assertIsDisplayed()
         coVerify(exactly = 0) { carRepository.updateCar(any()) }
+        coVerify(exactly = 0) { carRepository.updateCarLoweringMileage(any()) }
 
         composeRule.onNodeWithText(text(R.string.lower_mileage_confirm)).performClick()
         composeRule.waitForIdle()
 
-        coVerify { carRepository.updateCar(match { it.currentMileage == 90_000 }) }
-        coVerify { carRepository.lowerMileageWithRecords(1, 90_000) }
+        coVerify { carRepository.updateCarLoweringMileage(match { it.id == 1L && it.currentMileage == 90_000 }) }
         assertTrue("экран закрылся после сохранения", closed)
     }
 
@@ -123,7 +159,7 @@ class AddCarFormTest {
         composeRule.waitForIdle()
 
         coVerify(exactly = 0) { carRepository.updateCar(any()) }
-        coVerify(exactly = 0) { carRepository.lowerMileageWithRecords(any(), any()) }
+        coVerify(exactly = 0) { carRepository.updateCarLoweringMileage(any()) }
     }
 
     @Test
@@ -133,7 +169,7 @@ class AddCarFormTest {
         field(R.string.car_purchase_mileage_required).performScrollTo().performTextReplacement("120000")
         save()
 
-        composeRule.onNodeWithText("Больше текущего пробега").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText(text(R.string.error_above_current_mileage)).performScrollTo().assertIsDisplayed()
         coVerify(exactly = 0) { carRepository.updateCar(any()) }
     }
 
@@ -177,11 +213,49 @@ class AddCarFormTest {
         field(R.string.car_purchase_price).performScrollTo().performTextReplacement("0")
         save()
 
-        composeRule.onNodeWithText("Введите сумму числом больше нуля").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText(text(R.string.error_positive_amount)).performScrollTo().assertIsDisplayed()
         coVerify(exactly = 0) { carRepository.updateCar(any()) }
     }
 
     private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.onAllNodesWithTextCount(value: String): Int =
         onAllNodes(androidx.compose.ui.test.hasText(value, substring = true), useUnmergedTree = true)
             .fetchSemanticsNodes().size
+
+    /** Регрессия: форма жила подпиской, и любое обновление машины затирало набранное */
+    @Test
+    fun `обновление машины в базе не затирает ввод`() {
+        val cars = kotlinx.coroutines.flow.MutableStateFlow<Car?>(car)
+        every { carRepository.getCarById(1) } returns cars
+        val viewModel = AddCarViewModel(
+            carRepository, mockk<DataChangeNotifier>(relaxed = true), appPreferences,
+            SavedStateHandle(mapOf("carId" to 1L))
+        )
+        composeRule.setContent { AddCarScreen(onNavigateBack = { closed = true }, viewModel = viewModel) }
+        composeRule.waitForIdle()
+
+        viewModel.updateBrand("Москвич")
+        cars.value = car.copy(currentMileage = 100_500)
+        composeRule.waitForIdle()
+
+        org.junit.Assert.assertEquals("Москвич", viewModel.state.value.brand)
+    }
+
+    /** BUG-046: машина с ГБО сохранялась без типа газа, и газа не было в форме заправки */
+    @Test
+    fun `с ГБО без типа газа не сохраняется`() {
+        every { carRepository.getCarById(1) } returns flowOf(car.copy(hasGasEquipment = true, gasTankVolume = 50.0))
+        val viewModel = AddCarViewModel(
+            carRepository, mockk<DataChangeNotifier>(relaxed = true), appPreferences, SavedStateHandle(mapOf("carId" to 1L))
+        )
+        composeRule.setContent { AddCarScreen(onNavigateBack = { closed = true }, viewModel = viewModel) }
+        composeRule.waitForIdle()
+
+        save()
+        coVerify(exactly = 0) { carRepository.updateCar(any()) }
+        assertTrue(viewModel.state.value.gasTypeError != null)
+
+        viewModel.updateGasType("Метан (CNG)")
+        save()
+        coVerify { carRepository.updateCar(match { it.gasType == "Метан (CNG)" }) }
+    }
 }

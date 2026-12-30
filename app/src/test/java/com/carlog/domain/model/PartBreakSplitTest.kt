@@ -88,4 +88,12 @@ class PartBreakSplitTest {
         assertEquals("ноль — хотя бы одна", 1, split(part, 0).broken.quantity)
         assertNull("у одной штуки делить нечего", split(part.copy(quantity = 1), 1).remaining)
     }
+
+    @Test
+    fun `ресурс до поломки не бывает отрицательным`() {
+        assertEquals(5_000, PartBreakSplit.drivenMileage(10_000, 15_000))
+        assertEquals(0, PartBreakSplit.drivenMileage(10_000, 10_000))
+        assertEquals(0, PartBreakSplit.drivenMileage(10_000, 9_000))
+        assertEquals(null, PartBreakSplit.drivenMileage(10_000, null))
+    }
 }

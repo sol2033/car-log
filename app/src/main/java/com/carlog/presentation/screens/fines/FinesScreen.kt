@@ -1,5 +1,8 @@
 package com.carlog.presentation.screens.fines
 
+import com.carlog.presentation.components.ActionErrorToast
+import com.carlog.presentation.components.ListWithFabPadding
+import com.carlog.presentation.components.storedLabel
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -25,6 +28,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.carlog.R
+import com.carlog.presentation.components.rememberToday
+import com.carlog.util.DateUtils
+import java.time.LocalDate
 import com.carlog.domain.model.Fine
 import com.carlog.presentation.components.ConfirmDeleteDialog
 import com.carlog.util.FineStatus
@@ -45,6 +51,8 @@ fun FinesScreen(
     viewModel: FinesViewModel = hiltViewModel(),
     tollViewModel: TollPaymentsViewModel = hiltViewModel()
 ) {
+    ActionErrorToast(viewModel.actionErrors)
+    ActionErrorToast(tollViewModel.actionErrors)
     LaunchedEffect(carId) {
         viewModel.setCarId(carId)
         tollViewModel.setCarId(carId)
@@ -115,32 +123,36 @@ private fun FinesTabContent(
     viewModel: FinesViewModel,
     onOpenFine: (Long) -> Unit
 ) {
-    val fines by viewModel.fines.collectAsState()
+    // Ещё грузится: «Нет штрафов» здесь было бы неправдой
+    val fines = viewModel.fines.collectAsState().value ?: return
     val totalPaid by viewModel.totalPaid.collectAsState()
     val totalUnpaid by viewModel.totalUnpaid.collectAsState()
     val unpaidCount by viewModel.unpaidCount.collectAsState()
+    val today = rememberToday()
 
     Column(modifier = Modifier.fillMaxSize()) {
-        if (fines.isNotEmpty()) {
-            FinesSummaryCard(
-                count = fines.size,
-                unpaidCount = unpaidCount,
-                totalPaid = totalPaid ?: 0.0,
-                totalUnpaid = totalUnpaid ?: 0.0
-            )
-        }
-
         if (fines.isEmpty()) {
             EmptyState(icon = Icons.Default.Gavel, text = stringResource(R.string.fines_empty))
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(16.dp),
+                contentPadding = ListWithFabPadding,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                // Сводка листается вместе со списком: закреплённая, она на низком экране
+                // (альбомная ориентация, крупный шрифт) не оставляла ему места
+                item(key = "summary") {
+                    FinesSummaryCard(
+                        count = fines.size,
+                        unpaidCount = unpaidCount,
+                        totalPaid = totalPaid ?: 0.0,
+                        totalUnpaid = totalUnpaid ?: 0.0
+                    )
+                }
                 items(fines, key = { it.id }) { fine ->
                     FineCard(
                         fine = fine,
+                        today = today,
                         onClick = { onOpenFine(fine.id) },
                         onTogglePaid = {
                             if (fine.isPaid) viewModel.markAsUnpaid(fine)
@@ -173,6 +185,11 @@ internal fun EmptyState(icon: ImageVector, text: String) {
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.outline
             )
+            Text(
+                text = stringResource(R.string.tap_plus_to_add),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.outline
+            )
         }
     }
 }
@@ -185,9 +202,7 @@ private fun FinesSummaryCard(
     totalUnpaid: Double
 ) {
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(16.dp),
+        modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.primaryContainer
         )
@@ -263,14 +278,16 @@ internal fun SummaryItem(label: String, value: String) {
 @Composable
 private fun FineCard(
     fine: Fine,
+    today: LocalDate,
     onClick: () -> Unit,
     onTogglePaid: () -> Unit,
     onDelete: () -> Unit
 ) {
     var showDeleteDialog by remember { mutableStateOf(false) }
+    var showUnpaidDialog by rememberSaveable { mutableStateOf(false) }
 
-    val statusInfo = remember(fine.isPaid, fine.discountUntil) {
-        FineStatus.calculateStatus(fine.isPaid, fine.discountUntil)
+    val statusInfo = remember(fine.isPaid, fine.discountUntil, today) {
+        FineStatus.calculateStatus(fine.isPaid, fine.discountUntil, DateUtils.startOfDayMillis(today))
     }
     val statusColor = when (statusInfo.status) {
         FineStatus.Status.PAID -> Color(0xFF4CAF50)    // Зелёный — вопрос закрыт
@@ -343,7 +360,7 @@ private fun FineCard(
                     Spacer(modifier = Modifier.height(4.dp))
 
                     Text(
-                        text = fine.displayViolation,
+                        text = storedLabel(fine.displayViolation),
                         style = MaterialTheme.typography.bodyMedium
                     )
 
@@ -364,7 +381,8 @@ private fun FineCard(
                         FineStatus.Status.EXPIRED -> stringResource(R.string.fine_status_discount_expired)
                         FineStatus.Status.WARNING, FineStatus.Status.NORMAL ->
                             statusInfo.remainingDays?.let {
-                                stringResource(R.string.fine_status_discount_days, it)
+                                if (it == 0) stringResource(R.string.fine_status_discount_last_day)
+                                else stringResource(R.string.fine_status_discount_days, it)
                             } ?: stringResource(R.string.fine_status_unpaid)
                     }
                     Text(
@@ -385,7 +403,8 @@ private fun FineCard(
                 horizontalArrangement = Arrangement.End
             ) {
                 // Быстрая отметка об оплате: самое частое действие, ради него незачем открывать форму
-                IconButton(onClick = onTogglePaid) {
+                // Снятие отметки стирает дату и сумму платежа, поэтому сначала вопрос
+                IconButton(onClick = { if (fine.isPaid) showUnpaidDialog = true else onTogglePaid() }) {
                     Icon(
                         imageVector = if (fine.isPaid) Icons.AutoMirrored.Filled.Undo else Icons.Default.Payments,
                         contentDescription = stringResource(
@@ -408,6 +427,16 @@ private fun FineCard(
                 }
             }
         }
+    }
+
+    if (showUnpaidDialog) {
+        ConfirmDeleteDialog(
+            title = stringResource(R.string.fine_unpaid_confirm_title),
+            text = stringResource(R.string.fine_unpaid_confirm_text),
+            confirmLabel = stringResource(R.string.fine_unpaid_confirm_button),
+            onConfirm = onTogglePaid,
+            onDismiss = { showUnpaidDialog = false }
+        )
     }
 
     if (showDeleteDialog) {

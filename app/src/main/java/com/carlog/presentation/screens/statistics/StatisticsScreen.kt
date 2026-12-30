@@ -1,28 +1,43 @@
 package com.carlog.presentation.screens.statistics
 
+import com.carlog.presentation.components.ActionErrorToast
+import com.carlog.presentation.components.OnResume
+import androidx.compose.foundation.clickable
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.carlog.R
+import com.carlog.presentation.components.EntryDialogProperties
 import com.carlog.domain.model.MileageFilter
 import com.carlog.domain.model.StatisticsBlock
 import com.carlog.domain.model.StatisticsPeriod
 import com.carlog.domain.model.StatisticsTab
 import kotlinx.coroutines.launch
 import java.time.YearMonth
+import com.carlog.util.UiText
+import com.carlog.presentation.components.text
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -33,10 +48,12 @@ fun StatisticsScreen(
     onNavigateToReport: () -> Unit,
     viewModel: StatisticsViewModel = hiltViewModel()
 ) {
+    ActionErrorToast(viewModel.actionErrors)
+    OnResume { viewModel.refreshToday() }
     val uiState by viewModel.uiState.collectAsState()
     val visibleTabs = uiState.settings.visibleTabs()
-    // Вкладки листаются свайпом (1.5.0); выбранная хранится как вкладка, а не индекс:
-    // скрыли блок — набор вкладок сдвинулся, а открытой осталась та же
+    // Вкладки листаются свайпом (1.5.0). Место держится за вкладкой, а не за индексом (key
+    // у HorizontalPager): скрыли блок — набор вкладок сдвинулся, а открытой осталась та же
     val pagerState = rememberPagerState(pageCount = { visibleTabs.size })
     val coroutineScope = rememberCoroutineScope()
     val currentTab = visibleTabs.getOrElse(pagerState.currentPage) { StatisticsTab.GENERAL }
@@ -70,104 +87,120 @@ fun StatisticsScreen(
             )
         }
     ) { padding ->
-        Column(
+        // Фильтры уезжают вверх вместе с прокруткой вкладки, полоса вкладок остаётся: закреплённые,
+        // они на низком экране (альбомная ориентация, крупный шрифт) не оставляли места цифрам
+        val filtersScroll = rememberScrollState()
+        val hideFiltersFirst = remember(filtersScroll) {
+            object : NestedScrollConnection {
+                override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset =
+                    if (available.y < 0) Offset(0f, -filtersScroll.dispatchRawDelta(-available.y)) else Offset.Zero
+            }
+        }
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            // Период и пробег не действуют на «Владение» и «Сравнение» — там они скрыты
-            AnimatedVisibility(visible = !currentTab.ignoresPeriodFilters) {
-                Column {
-                    PeriodFilterRow(
-                        selectedPeriod = uiState.selectedPeriod,
-                        specificMonth = uiState.specificMonth,
-                        onPeriodSelected = viewModel::setPeriod,
-                        onSpecificMonthSelected = viewModel::setSpecificMonth,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                    )
-
-                    MileageFilterRow(
-                        selectedMileageFilter = uiState.selectedMileageFilter,
-                        onMileageFilterSelected = viewModel::setMileageFilter,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                    )
-                }
-            }
-            
-            // Exclude accidents checkbox (visible on all tabs)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Checkbox(
-                    checked = uiState.excludeAccidents,
-                    onCheckedChange = { viewModel.toggleExcludeAccidents() }
-                )
-                Text(
-                    text = stringResource(R.string.statistics_exclude_accidents),
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            }
-            
-            // Вкладки: полоса листается вбок, каждое название — в одну строку (1.5.0)
-            ScrollableTabRow(
-                selectedTabIndex = pagerState.currentPage.coerceIn(0, (visibleTabs.size - 1).coerceAtLeast(0)),
-                edgePadding = 8.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                visibleTabs.forEachIndexed { index, tab ->
-                    Tab(
-                        selected = pagerState.currentPage == index,
-                        onClick = { coroutineScope.launch { pagerState.animateScrollToPage(index) } },
-                        text = {
-                            Text(
-                                text = stringResource(tab.titleRes),
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    )
-                }
-            }
-
-            HorizontalPager(
-                state = pagerState,
-                modifier = Modifier.fillMaxSize()
-            ) { page ->
-                val tab = visibleTabs.getOrElse(page) { StatisticsTab.GENERAL }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(16.dp)
-                ) {
-                    when {
-                        uiState.isLoading -> {
-                            CircularProgressIndicator(
-                                modifier = Modifier.align(Alignment.Center)
-                            )
-                        }
-                        uiState.error != null -> {
-                            ErrorContent(
-                                error = uiState.error!!,
-                                modifier = Modifier.align(Alignment.Center)
-                            )
-                        }
-                        // «Владение» и «Сравнение» считают всё время: пустой выбранный период им не помеха
-                        uiState.statistics.isEmpty && !tab.ignoresPeriodFilters -> {
-                            EmptyStatisticsContent(
-                                modifier = Modifier.align(Alignment.Center)
-                            )
-                        }
-                        else -> StatisticsTabContent(
-                            tab = tab,
-                            uiState = uiState,
-                            viewModel = viewModel,
-                            onNavigateToBreakdowns = onNavigateToBreakdowns,
-                            onNavigateToConsumables = onNavigateToConsumables
+            val screenHeight = maxHeight
+            Column(modifier = Modifier.fillMaxSize().verticalScroll(filtersScroll)) {
+                // Период и пробег не действуют на «Владение» и «Сравнение» — там они скрыты
+                AnimatedVisibility(visible = !currentTab.ignoresPeriodFilters) {
+                    Column {
+                        PeriodFilterRow(
+                            selectedPeriod = uiState.selectedPeriod,
+                            specificMonth = uiState.specificMonth,
+                            onPeriodSelected = viewModel::setPeriod,
+                            onSpecificMonthSelected = viewModel::setSpecificMonth,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                         )
+
+                        MileageFilterRow(
+                            selectedMileageFilter = uiState.selectedMileageFilter,
+                            onMileageFilterSelected = viewModel::setMileageFilter,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            
+                // Exclude accidents checkbox (visible on all tabs)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { viewModel.toggleExcludeAccidents() }
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(
+                        checked = uiState.excludeAccidents,
+                        onCheckedChange = { viewModel.toggleExcludeAccidents() }
+                    )
+                    Text(
+                        text = stringResource(R.string.statistics_exclude_accidents),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            
+                Column(modifier = Modifier.height(screenHeight).nestedScroll(hideFiltersFirst)) {
+                    // Вкладки: полоса листается вбок, каждое название — в одну строку (1.5.0)
+                    ScrollableTabRow(
+                        selectedTabIndex = pagerState.currentPage.coerceIn(0, (visibleTabs.size - 1).coerceAtLeast(0)),
+                        edgePadding = 8.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        visibleTabs.forEachIndexed { index, tab ->
+                            Tab(
+                                selected = pagerState.currentPage == index,
+                                onClick = { coroutineScope.launch { pagerState.animateScrollToPage(index) } },
+                                text = {
+                                    Text(
+                                        text = stringResource(tab.titleRes),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            )
+                        }
+                    }
+
+                    HorizontalPager(
+                        state = pagerState,
+                        key = { visibleTabs.getOrNull(it) ?: it },
+                        modifier = Modifier.fillMaxWidth().weight(1f)
+                    ) { page ->
+                        val tab = visibleTabs.getOrElse(page) { StatisticsTab.GENERAL }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(16.dp)
+                        ) {
+                            when {
+                                uiState.isLoading -> {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.align(Alignment.Center)
+                                    )
+                                }
+                                uiState.error != null -> {
+                                    ErrorContent(
+                                        error = uiState.error!!,
+                                        modifier = Modifier.align(Alignment.Center)
+                                    )
+                                }
+                                // «Владение» и «Сравнение» считают всё время: пустой выбранный период им не помеха
+                                uiState.statistics.isEmpty && !tab.ignoresPeriodFilters -> {
+                                    EmptyStatisticsContent(
+                                        modifier = Modifier.align(Alignment.Center)
+                                    )
+                                }
+                                else -> StatisticsTabContent(
+                                    tab = tab,
+                                    uiState = uiState,
+                                    viewModel = viewModel,
+                                    onNavigateToBreakdowns = onNavigateToBreakdowns,
+                                    onNavigateToConsumables = onNavigateToConsumables
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -177,11 +210,13 @@ fun StatisticsScreen(
     if (showSettings) {
         StatisticsSettingsSheet(
             settings = uiState.settings,
+            initialTab = currentTab,
             onBlockVisibleChange = viewModel::setBlockVisible,
             onRepairsUnitChange = viewModel::setRepairsUnit,
             onRepairsAccumulationChange = viewModel::setRepairsAccumulation,
             onRepairsScopeChange = viewModel::setRepairsScope,
             onUpkeepCategoryChange = viewModel::setUpkeepCategoryIncluded,
+            onFullTankTrackingChange = viewModel::setFullTankTracking,
             onDismiss = { showSettings = false }
         )
     }
@@ -225,6 +260,7 @@ private fun StatisticsTabContent(
             onRequestFuelReset = viewModel::requestFuelConsumptionReset,
             onCancelFuelReset = viewModel::cancelFuelConsumptionReset,
             onClearFuelReset = viewModel::clearFuelConsumptionReset,
+            onStartFuelFrom = viewModel::startFuelConsumptionFrom,
             modifier = modifier
         )
         StatisticsTab.REPAIRS -> RepairsStatisticsTab(
@@ -238,6 +274,8 @@ private fun StatisticsTabContent(
         )
         StatisticsTab.EXPENSES -> ExpensesStatisticsTab(
             statistics = uiState.statistics.expenses,
+            selectedPeriod = uiState.selectedPeriod,
+            specificMonth = uiState.specificMonth,
             modifier = modifier
         )
         StatisticsTab.CONSUMABLES -> ConsumablesStatisticsTab(
@@ -269,7 +307,7 @@ private fun PeriodFilterRow(
     modifier: Modifier = Modifier
 ) {
     var expanded by remember { mutableStateOf(false) }
-    var showMonthPicker by remember { mutableStateOf(false) }
+    var showMonthPicker by rememberSaveable { mutableStateOf(false) }
     
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -354,13 +392,21 @@ private fun getMonthYearText(yearMonth: YearMonth): String {
 }
 
 @Composable
-private fun MileageFilterRow(
+private fun mileageFilterLabel(filter: MileageFilter): String = when (filter) {
+    is MileageFilter.AllMileage -> stringResource(R.string.stats_mileage_all)
+    is MileageFilter.Last10k -> stringResource(R.string.stats_mileage_last_10k)
+    is MileageFilter.CustomRange ->
+        stringResource(R.string.stats_mileage_range_value, filter.fromMileage.toString(), filter.toMileage.toString())
+}
+
+@Composable
+internal fun MileageFilterRow(
     selectedMileageFilter: MileageFilter,
     onMileageFilterSelected: (MileageFilter) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var expanded by remember { mutableStateOf(false) }
-    var showCustomRangeDialog by remember { mutableStateOf(false) }
+    var showCustomRangeDialog by rememberSaveable { mutableStateOf(false) }
     
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -377,7 +423,7 @@ private fun MileageFilterRow(
                 onClick = { expanded = true },
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(selectedMileageFilter.getDisplayName())
+                Text(mileageFilterLabel(selectedMileageFilter))
             }
             
             DropdownMenu(
@@ -431,13 +477,14 @@ private fun MileageRangeDialog(
     onDismiss: () -> Unit,
     onConfirm: (Int, Int) -> Unit
 ) {
-    var fromMileage by remember { mutableStateOf(initialFilter?.fromMileage?.toString() ?: "") }
-    var toMileage by remember { mutableStateOf(initialFilter?.toMileage?.toString() ?: "") }
+    var fromMileage by rememberSaveable { mutableStateOf(initialFilter?.fromMileage?.toString() ?: "") }
+    var toMileage by rememberSaveable { mutableStateOf(initialFilter?.toMileage?.toString() ?: "") }
     var fromError by remember { mutableStateOf(false) }
     var toError by remember { mutableStateOf(false) }
     
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = EntryDialogProperties,
         title = { Text(stringResource(R.string.stats_mileage_range_title)) },
         text = {
             Column(
@@ -451,6 +498,7 @@ private fun MileageRangeDialog(
                     },
                     label = { Text(stringResource(R.string.stats_mileage_from)) },
                     isError = fromError,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -463,6 +511,7 @@ private fun MileageRangeDialog(
                     },
                     label = { Text(stringResource(R.string.stats_mileage_to)) },
                     isError = toError,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -525,7 +574,7 @@ private fun EmptyStatisticsContent(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun ErrorContent(error: String, modifier: Modifier = Modifier) {
+private fun ErrorContent(error: UiText, modifier: Modifier = Modifier) {
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -538,7 +587,7 @@ private fun ErrorContent(error: String, modifier: Modifier = Modifier) {
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = error,
+            text = error.text(),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

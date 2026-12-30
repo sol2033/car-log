@@ -1,5 +1,11 @@
 package com.carlog.presentation.screens.documents
 
+import com.carlog.util.FormEdits
+import com.carlog.util.toMoneyInput
+import com.carlog.util.isFileInPlace
+import com.carlog.util.restoredDraft
+import com.carlog.util.keepDraft
+import com.carlog.util.DraftFields
 import kotlinx.coroutines.CancellationException
 import com.carlog.util.toDecimalOrNull
 import androidx.lifecycle.SavedStateHandle
@@ -9,11 +15,16 @@ import com.carlog.data.backup.DataChangeNotifier
 import com.carlog.data.repository.CarDocumentRepository
 import com.carlog.domain.model.CarDocument
 import com.carlog.domain.model.DocumentTypes
+import com.carlog.util.DateUtils
 import com.carlog.util.FileHelper
+import com.carlog.util.FormSave
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import com.carlog.R
+import com.carlog.util.UiText
+import com.carlog.util.toUiText
 
 /**
  * ViewModel для добавления/редактирования/продления документа.
@@ -75,20 +86,36 @@ class AddDocumentViewModel @Inject constructor(
 
     // === Валидация ===
 
-    private val _customNameError = MutableStateFlow<String?>(null)
-    val customNameError: StateFlow<String?> = _customNameError.asStateFlow()
+    private val _customNameError = MutableStateFlow<UiText?>(null)
+    val customNameError: StateFlow<UiText?> = _customNameError.asStateFlow()
 
-    private val _expiryDateError = MutableStateFlow<String?>(null)
-    val expiryDateError: StateFlow<String?> = _expiryDateError.asStateFlow()
+    private val _expiryDateError = MutableStateFlow<UiText?>(null)
+    val expiryDateError: StateFlow<UiText?> = _expiryDateError.asStateFlow()
 
-    private val _costError = MutableStateFlow<String?>(null)
-    val costError: StateFlow<String?> = _costError.asStateFlow()
+    private val _costError = MutableStateFlow<UiText?>(null)
+    val costError: StateFlow<UiText?> = _costError.asStateFlow()
 
     private val _saveSuccess = MutableStateFlow(false)
     val saveSuccess: StateFlow<Boolean> = _saveSuccess.asStateFlow()
 
+    /** Есть ли что терять при выходе из формы */
+    val edits: FormEdits
+
     init {
+        val draft = DraftFields()
+            .flows(
+                _document, _type, _customName, _number, _organization, _startDate, _expiryDate,
+                _cost, _photoPath, _notes
+            )
+            .add({ renewSource }, { renewSource = it })
+        val restored = draft.restore(savedStateHandle.restoredDraft())
+        edits = savedStateHandle.keepDraft {
+            val loaded = (!isEditMode || _document.value != null) && (!isRenewMode || renewSource != null)
+            draft.snapshot().takeIf { loaded && !isSaving.value }
+        }
         when {
+            restored -> _photoPath.value = _photoPath.value
+                ?.takeIf { it == _document.value?.photoPath || isFileInPlace(it) }
             documentId != null -> loadDocument(documentId, forEdit = true)
             renewFromId != null -> loadDocument(renewFromId, forEdit = false)
         }
@@ -112,8 +139,8 @@ class AddDocumentViewModel @Inject constructor(
                     // Для налога в БД лежит дата СЛЕДУЮЩЕГО начисления,
                     // а форма оперирует датой последнего — конвертируем обратно
                     _expiryDate.value =
-                        if (isTax) shiftYears(loaded.expiryDate, -1) else loaded.expiryDate
-                    _cost.value = loaded.cost?.toString() ?: ""
+                        if (isTax) lastAccrual(loaded) else loaded.expiryDate
+                    _cost.value = loaded.cost?.toMoneyInput() ?: ""
                     _photoPath.value = loaded.photoPath
                     _notes.value = loaded.notes ?: ""
                 } else {
@@ -158,6 +185,7 @@ class AddDocumentViewModel @Inject constructor(
 
     fun updateStartDate(date: Long?) {
         _startDate.value = date
+        _expiryDateError.value = null
     }
 
     fun updateExpiryDate(date: Long) {
@@ -199,8 +227,8 @@ class AddDocumentViewModel @Inject constructor(
      * и приложение падало вместе с набранной формой. Теперь форма остаётся на месте,
      * а пользователь видит, что запись не сохранена, и может попробовать ещё раз.
      */
-    private val _saveError = MutableStateFlow<String?>(null)
-    val saveError: StateFlow<String?> = _saveError.asStateFlow()
+    private val _saveError = MutableStateFlow<UiText?>(null)
+    val saveError: StateFlow<UiText?> = _saveError.asStateFlow()
 
     fun dismissSaveError() {
         _saveError.value = null
@@ -210,14 +238,14 @@ class AddDocumentViewModel @Inject constructor(
         if (_isSaving.value) return
         _isSaving.value = true
         _saveError.value = null
-        viewModelScope.launch {
+        formSave.launch(viewModelScope) {
             try {
                 saveDocumentInternal()
             } catch (e: CancellationException) {
                 // Уход с экрана во время сохранения — не ошибка, отмену не глотаем
                 throw e
             } catch (e: Exception) {
-                _saveError.value = e.message ?: "Не удалось сохранить документ"
+                _saveError.value = e.toUiText(R.string.error_save_failed)
             } finally {
                 if (!_saveSuccess.value) _isSaving.value = false
             }
@@ -234,18 +262,24 @@ class AddDocumentViewModel @Inject constructor(
             var hasError = false
 
             if (_type.value == DocumentTypes.OTHER && _customName.value.isBlank()) {
-                _customNameError.value = "Введите название"
+                _customNameError.value = UiText(R.string.error_enter_name)
                 hasError = true
             }
 
             if (_expiryDate.value == null) {
-                _expiryDateError.value = "Укажите дату окончания"
+                _expiryDateError.value = UiText(R.string.error_enter_expiry)
+                hasError = true
+            } else if (_type.value != DocumentTypes.VEHICLE_TAX && _startDate.value?.let {
+                    DateUtils.toLocalDate(it) > DateUtils.toLocalDate(_expiryDate.value!!)
+                } == true
+            ) {
+                _expiryDateError.value = UiText(R.string.error_expiry_before_start)
                 hasError = true
             }
 
             val costValue = _cost.value.toDecimalOrNull()
-            if (costValue == null && _cost.value.isNotBlank()) {
-                _costError.value = "Введите корректное значение"
+            if (_cost.value.isNotBlank() && (costValue == null || costValue < 0)) {
+                _costError.value = UiText(R.string.error_enter_number)
                 hasError = true
             }
 
@@ -256,6 +290,9 @@ class AddDocumentViewModel @Inject constructor(
             val isTax = _type.value == DocumentTypes.VEHICLE_TAX
             val expiryToStore =
                 if (isTax) shiftYears(_expiryDate.value!!, 1) else _expiryDate.value!!
+            // Поля «начало» у налога нет: начало — само начисление. Раньше сохранялась дата,
+            // оставшаяся от другого типа или прошлого срока, и трата уходила в её месяц
+            val startToStore = if (isTax) _expiryDate.value else _startDate.value
 
             // Правило 1: при редактировании идём от исходной записи через copy, а не собираем
             // сущность заново. Сейчас в конструкторе перечислены все поля CarDocument, так что
@@ -267,7 +304,7 @@ class AddDocumentViewModel @Inject constructor(
                     customName = _customName.value.ifBlank { null },
                     number = _number.value.ifBlank { null },
                     organization = _organization.value.ifBlank { null },
-                    startDate = _startDate.value,
+                    startDate = startToStore,
                     expiryDate = expiryToStore,
                     cost = costValue,
                     photoPath = _photoPath.value,
@@ -283,7 +320,7 @@ class AddDocumentViewModel @Inject constructor(
                     customName = _customName.value.ifBlank { null },
                     number = _number.value.ifBlank { null },
                     organization = _organization.value.ifBlank { null },
-                    startDate = _startDate.value,
+                    startDate = startToStore,
                     expiryDate = expiryToStore,
                     cost = costValue,
                     photoPath = _photoPath.value,
@@ -295,13 +332,15 @@ class AddDocumentViewModel @Inject constructor(
                 isEditMode -> {
                     // Смена типа при редактировании не должна давать два активных документа
                     // одного стандартного типа — существующий уходит в историю (как при продлении)
-                    if (documentToSave.isActive && documentToSave.type != DocumentTypes.OTHER) {
-                        val other = documentRepository.getActiveDocumentByType(carId, documentToSave.type)
-                        if (other != null && other.id != documentToSave.id) {
-                            documentRepository.deactivateDocument(other.id)
-                        }
+                    val other = if (documentToSave.isActive && documentToSave.type != DocumentTypes.OTHER) {
+                        documentRepository.getActiveDocumentByType(carId, documentToSave.type)
+                            ?.takeIf { it.id != documentToSave.id }
+                    } else null
+                    if (other != null) {
+                        documentRepository.updateReplacing(documentToSave, replacedId = other.id)
+                    } else {
+                        documentRepository.updateDocument(documentToSave)
                     }
-                    documentRepository.updateDocument(documentToSave)
                     // Фото заменили или убрали — старый файл больше не нужен
                     val oldPhoto = _document.value?.photoPath
                     if (oldPhoto != null && oldPhoto != documentToSave.photoPath) {
@@ -331,6 +370,13 @@ class AddDocumentViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Дата последнего начисления налога. Обратный сдвиг от хранимой даты терял 29 февраля
+     * (29.02.2024 → 28.02.2025 → 28.02.2024), поэтому сначала смотрим на саму дату начисления.
+     */
+    private fun lastAccrual(tax: CarDocument): Long =
+        tax.startDate?.takeIf { shiftYears(it, 1) == tax.expiryDate } ?: shiftYears(tax.expiryDate, -1)
+
     /** Сдвигает дату на N лет (учитывая длину года по календарю) */
     private fun shiftYears(timestamp: Long, years: Int): Long {
         return java.util.Calendar.getInstance().apply {
@@ -350,7 +396,10 @@ class AddDocumentViewModel @Inject constructor(
         _photoPath.value = null
     }
 
-    override fun onCleared() {
+    /** Сохранение доводится до конца и после ухода с экрана — см. [FormSave] */
+    private val formSave = FormSave { deleteUnsavedFiles() }
+
+    private fun deleteUnsavedFiles() {
         // Пользователь выбрал фото (файл уже скопирован в хранилище), но ушёл без сохранения —
         // чистим файл-сироту. Исходное фото документа не трогаем.
         if (!_saveSuccess.value) {
@@ -359,6 +408,10 @@ class AddDocumentViewModel @Inject constructor(
                 FileHelper.deleteFile(current)
             }
         }
+    }
+
+    override fun onCleared() {
+        formSave.onCleared()
         super.onCleared()
     }
 }

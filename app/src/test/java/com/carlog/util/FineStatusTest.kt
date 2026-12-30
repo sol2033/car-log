@@ -92,6 +92,25 @@ class FineStatusTest {
         assertEquals(LocalDate.of(2027, 1, 19), FineStatus.discountDeadline(decision))
     }
 
+    /** BUG-156: срок хранился концом суток, и восточнее он наступал уже на следующий день */
+    @Test
+    fun `переезд в другой часовой пояс не сдвигает срок скидки`() {
+        val home = java.util.TimeZone.getDefault()
+        try {
+            java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("Europe/Moscow"))
+            val decision = DateUtils.startOfDayMillis(LocalDate.of(2026, 1, 10))
+            val byDefault = FineStatus.defaultDiscountUntil(decision)
+            val byHand = FineStatus.storedDeadline(DateUtils.endOfDayMillis(LocalDate.of(2026, 2, 9)))
+            listOf("Asia/Vladivostok", "Europe/London", "Asia/Yekaterinburg").forEach { zone ->
+                java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone(zone))
+                assertEquals(zone, LocalDate.of(2026, 2, 9), DateUtils.toLocalDate(byDefault))
+                assertEquals(zone, LocalDate.of(2026, 2, 9), DateUtils.toLocalDate(byHand))
+            }
+        } finally {
+            java.util.TimeZone.setDefault(home)
+        }
+    }
+
     // === Деньги ===
 
     private fun fine(

@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.carlog.data.backup.DataChangeNotifier
 import com.carlog.data.repository.CarRepository
+import com.carlog.data.local.DbTransaction
 import com.carlog.data.preferences.AppPreferences
 import com.carlog.data.repository.ConsumableRepository
 import com.carlog.data.repository.OilTopUpRepository
@@ -14,11 +15,17 @@ import com.carlog.domain.model.OilConsumptionCalculator
 import com.carlog.domain.model.OilInterval
 import com.carlog.domain.model.OilLevelDropInput
 import com.carlog.domain.model.OilTopUp
+import com.carlog.util.launchToEnd
 import com.carlog.util.ConsumableStatus
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import com.carlog.R
+import com.carlog.util.DateUtils
+import java.time.LocalDate
+import com.carlog.util.UiText
+import com.carlog.util.toUiText
 
 sealed class ConsumableDetailUiState {
     object Loading : ConsumableDetailUiState()
@@ -29,12 +36,16 @@ sealed class ConsumableDetailUiState {
         val car: Car,
         // Расход масла этого интервала — только у моторного масла и при включённом учёте
         val oil: OilInterval? = null,
+        // Доливы, не попавшие ни на одно масло журнала
+        val unassignedTopUps: List<OilTopUp> = emptyList(),
         // Средний расход за всю историю (по завершённым интервалам), л/1000 км
         val oilOverallPer1000Km: Double? = null,
         val oilOverallIsApproximate: Boolean = false
     ) : ConsumableDetailUiState()
-    data class Error(val message: String) : ConsumableDetailUiState()
+    data class Error(val message: UiText) : ConsumableDetailUiState()
 }
+
+private const val KEY_REPLACE_SAME = "show_replace_same_dialog"
 
 @HiltViewModel
 class ConsumableDetailViewModel @Inject constructor(
@@ -43,7 +54,8 @@ class ConsumableDetailViewModel @Inject constructor(
     private val oilTopUpRepository: OilTopUpRepository,
     private val appPreferences: AppPreferences,
     private val dataChangeNotifier: DataChangeNotifier,
-    savedStateHandle: SavedStateHandle
+    private val transaction: DbTransaction,
+    private val savedStateHandle: SavedStateHandle
 ) : ViewModel() {
     
     private val consumableId: Long = savedStateHandle.get<Long>("consumableId") ?: 0L
@@ -58,13 +70,13 @@ class ConsumableDetailViewModel @Inject constructor(
     private val _showReplaceDialog = MutableStateFlow(false)
     val showReplaceDialog: StateFlow<Boolean> = _showReplaceDialog.asStateFlow()
     
-    private val _showReplaceSameDialog = MutableStateFlow(false)
-    val showReplaceSameDialog: StateFlow<Boolean> = _showReplaceSameDialog.asStateFlow()
+    // Открытое окно переживает выгрузку процесса — иначе набранное в нём негде показать
+    val showReplaceSameDialog: StateFlow<Boolean> = savedStateHandle.getStateFlow(KEY_REPLACE_SAME, false)
 
     // Ошибка действия на экране (долив, уровень масла) — показывается тостом и не заменяет
     // экран целиком. Раньше исключение здесь роняло приложение: корутина без try/catch
-    private val _actionError = MutableStateFlow<String?>(null)
-    val actionError: StateFlow<String?> = _actionError.asStateFlow()
+    private val _actionError = MutableStateFlow<UiText?>(null)
+    val actionError: StateFlow<UiText?> = _actionError.asStateFlow()
 
     fun consumeActionError() {
         _actionError.value = null
@@ -73,6 +85,14 @@ class ConsumableDetailViewModel @Inject constructor(
     // Замена уже идёт: второе нажатие «Заменить» создавало второй новый расходник
     private var isReplacing = false
     
+    /** День, на который посчитаны сроки */
+    private val today = MutableStateFlow(LocalDate.now())
+
+    /** Экран снова на виду: если наступил новый день, сроки пересчитываются */
+    fun refreshToday(now: LocalDate = LocalDate.now()) {
+        today.value = now
+    }
+
     init {
         loadConsumable()
     }
@@ -85,31 +105,34 @@ class ConsumableDetailViewModel @Inject constructor(
                     carRepository.getCarById(carId),
                     consumableRepository.getConsumablesByCategory(carId, OilConsumptionCalculator.ENGINE_OIL),
                     oilTopUpRepository.getTopUpsByCarId(carId),
-                    appPreferences.oilConsumptionEnabled
-                ) { consumable, car, oils, topUps, oilEnabled ->
+                    combine(appPreferences.oilConsumptionEnabled, today, ::Pair)
+                ) { consumable, car, oils, topUps, (oilEnabled, day) ->
                     if (consumable != null && car != null) {
                         val oilSummary = if (oilEnabled && OilConsumptionCalculator.isEngineOil(consumable)) {
                             OilConsumptionCalculator.summarize(oils, topUps, car, car.currentMileage)
                         } else null
                         ConsumableDetailUiState.Success(
                             consumable = consumable,
-                            statusInfo = ConsumableStatus.calculateStatus(consumable, car.currentMileage),
+                            statusInfo = ConsumableStatus.calculateStatus(
+                                consumable, car.currentMileage, DateUtils.startOfDayMillis(day)
+                            ),
                             currentMileage = car.currentMileage,
                             car = car,
                             oil = oilSummary?.intervals?.firstOrNull { it.oil.id == consumable.id },
+                            unassignedTopUps = oilSummary?.unassignedTopUps.orEmpty(),
                             oilOverallPer1000Km = oilSummary?.overallPer1000Km,
                             oilOverallIsApproximate = oilSummary?.overallIsApproximate == true
                         )
                     } else {
-                        ConsumableDetailUiState.Error("Расходник не найден")
+                        ConsumableDetailUiState.Error(UiText(R.string.error_consumable_not_found))
                     }
                 }.catch { e ->
-                    _uiState.value = ConsumableDetailUiState.Error(e.message ?: "Ошибка загрузки")
+                    _uiState.value = ConsumableDetailUiState.Error(e.toUiText(R.string.error_loading))
                 }.collect { state ->
                     _uiState.value = state
                 }
             } catch (e: Exception) {
-                _uiState.value = ConsumableDetailUiState.Error(e.message ?: "Ошибка загрузки")
+                _uiState.value = ConsumableDetailUiState.Error(e.toUiText(R.string.error_loading))
             }
         }
     }
@@ -131,11 +154,11 @@ class ConsumableDetailViewModel @Inject constructor(
     }
     
     fun showReplaceSameDialog() {
-        _showReplaceSameDialog.value = true
+        savedStateHandle[KEY_REPLACE_SAME] = true
     }
     
     fun dismissReplaceSameDialog() {
-        _showReplaceSameDialog.value = false
+        savedStateHandle[KEY_REPLACE_SAME] = false
     }
     
     /** Можно ли после удаления вернуть в активные предыдущую установку категории */
@@ -143,24 +166,25 @@ class ConsumableDetailViewModel @Inject constructor(
         ?.let { consumableRepository.deletePlan(it.consumable) }
         ?: com.carlog.data.repository.ConsumableDeletePlan(removedCount = 1, restorable = emptyList())
 
+    // Удаление уже идёт: второе нажатие удаляло бы и возвращалось назад ещё раз
+    private var isDeleting = false
+
     fun deleteConsumable(restorePredecessor: Boolean = false, onDeleted: () -> Unit) {
-        viewModelScope.launch {
+        val consumable = (_uiState.value as? ConsumableDetailUiState.Success)?.consumable ?: return
+        if (isDeleting) return
+        isDeleting = true
+        viewModelScope.launchToEnd {
             try {
-                val state = _uiState.value
-                if (state is ConsumableDetailUiState.Success) {
-                    consumableRepository.deleteConsumable(state.consumable, restorePredecessor)
-                    // Обновляем пробег автомобиля до максимального
-                    val maxMileage = maxOf(
-                        state.consumable.installationMileage,
-                        state.consumable.replacementMileage ?: 0
-                    )
-                    carRepository.updateCarMileageAfterDelete(state.consumable.carId, maxMileage)
-                    // Уведомляем о изменении данных
-                    dataChangeNotifier.notifyDataChanged()
-                    onDeleted()
-                }
+                consumableRepository.deleteConsumable(consumable, restorePredecessor)
+                // Обновляем пробег автомобиля до максимального
+                val maxMileage = maxOf(consumable.installationMileage, consumable.replacementMileage ?: 0)
+                carRepository.updateCarMileageAfterDelete(consumable.carId, maxMileage)
+                // Уведомляем о изменении данных
+                dataChangeNotifier.notifyDataChanged()
+                onDeleted()
             } catch (e: Exception) {
-                _uiState.value = ConsumableDetailUiState.Error(e.message ?: "Ошибка удаления")
+                isDeleting = false
+                _actionError.value = e.toUiText(R.string.error_deleting)
             }
         }
     }
@@ -177,7 +201,7 @@ class ConsumableDetailViewModel @Inject constructor(
     ) {
         if (isReplacing) return
         isReplacing = true
-        viewModelScope.launch {
+        viewModelScope.launchToEnd {
             try {
                 val state = _uiState.value
                 if (state is ConsumableDetailUiState.Success) {
@@ -195,8 +219,6 @@ class ConsumableDetailViewModel @Inject constructor(
                         oilLevelDropFraction = if (levelDrop != null) levelDrop.fraction else oldConsumable.oilLevelDropFraction,
                         updatedAt = currentTime
                     )
-                    consumableRepository.updateConsumable(updatedOld)
-                    
                     // Создаем новый с новыми параметрами
                     val newConsumable = oldConsumable.copy(
                         id = 0,
@@ -210,6 +232,8 @@ class ConsumableDetailViewModel @Inject constructor(
                         installationMileage = replacementMileage,
                         installationDate = replacementDate,
                         cost = newCost,
+                        // Сумму могли ввести меньше цены присадки — отдельной строкой её тогда не показать
+                        additiveCost = oldConsumable.additiveCost?.takeIf { newCost != null && it <= newCost },
                         isInstalledAtService = isInstalledAtService,
                         serviceCost = serviceCost,
                         replacementMileage = null,
@@ -218,10 +242,13 @@ class ConsumableDetailViewModel @Inject constructor(
                         createdAt = currentTime,
                         updatedAt = currentTime
                     )
-                    consumableRepository.insertConsumable(newConsumable)
-                    
-                    // Обновляем пробег автомобиля до максимального
-                    carRepository.updateCarMileageIfNeeded(oldConsumable.carId, replacementMileage)
+                    // Одной транзакцией: сбой посередине оставлял категорию без текущего расходника
+                    transaction.run {
+                        consumableRepository.updateConsumable(updatedOld)
+                        consumableRepository.insertConsumable(newConsumable)
+                        // Обновляем пробег автомобиля до максимального
+                        carRepository.updateCarMileageIfNeeded(oldConsumable.carId, replacementMileage)
+                    }
                     
                     // Уведомляем о изменении данных
                     dataChangeNotifier.notifyDataChanged()
@@ -229,7 +256,7 @@ class ConsumableDetailViewModel @Inject constructor(
                     onReplaced()
                 }
             } catch (e: Exception) {
-                _uiState.value = ConsumableDetailUiState.Error(e.message ?: "Ошибка замены")
+                _actionError.value = e.toUiText(R.string.error_replacing)
             } finally {
                 isReplacing = false
             }
@@ -245,7 +272,7 @@ class ConsumableDetailViewModel @Inject constructor(
     ) {
         if (isReplacing) return
         isReplacing = true
-        viewModelScope.launch {
+        viewModelScope.launchToEnd {
             try {
                 val state = _uiState.value
                 if (state is ConsumableDetailUiState.Success) {
@@ -269,7 +296,7 @@ class ConsumableDetailViewModel @Inject constructor(
                     onReplaced(replacementDate, replacementMileage)
                 }
             } catch (e: Exception) {
-                _uiState.value = ConsumableDetailUiState.Error(e.message ?: "Ошибка замены")
+                _actionError.value = e.toUiText(R.string.error_replacing)
             } finally {
                 isReplacing = false
             }
@@ -341,11 +368,11 @@ class ConsumableDetailViewModel @Inject constructor(
     }
 
     private fun runAction(block: suspend () -> Unit) {
-        viewModelScope.launch {
+        viewModelScope.launchToEnd {
             try {
                 block()
             } catch (e: Exception) {
-                _actionError.value = e.message ?: e.javaClass.simpleName
+                _actionError.value = e.toUiText(R.string.error_save_failed)
             }
         }
     }

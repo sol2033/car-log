@@ -65,6 +65,15 @@ sealed class Screen(val route: String) {
     object Consumables : Screen("consumables/{carId}") {
         fun createRoute(carId: Long) = "consumables/$carId"
     }
+    object Wheels : Screen("wheels/{carId}") {
+        fun createRoute(carId: Long) = "wheels/$carId"
+    }
+    object WheelForm : Screen("wheel_form/{carId}?setId={setId}&spare={spare}&kind={kind}&position={position}") {
+        fun newSet(carId: Long, spare: Boolean) = "wheel_form/$carId?spare=$spare"
+        fun edit(carId: Long, setId: Long) = "wheel_form/$carId?setId=$setId"
+        fun replace(carId: Long, setId: Long, kind: String, position: String?) =
+            "wheel_form/$carId?setId=$setId&kind=$kind" + (position?.let { "&position=$it" } ?: "")
+    }
     object ConsumableDetail : Screen("consumable_detail/{carId}/{consumableId}") {
         fun createRoute(carId: Long, consumableId: Long) = "consumable_detail/$carId/$consumableId"
     }

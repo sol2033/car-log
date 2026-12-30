@@ -1,5 +1,7 @@
 package com.carlog.presentation.screens.expenses
 
+import com.carlog.presentation.components.ActionErrors
+import com.carlog.R
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -24,6 +26,9 @@ class ExpenseDetailViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle
 ) : ViewModel() {
 
+    /** Сбои действий, у которых нет своей формы */
+    val actionErrors = ActionErrors()
+
     private val expenseId: Long = savedStateHandle.get<Long>("expenseId") ?: 0L
 
     val expense: StateFlow<Expense?> = expenseRepository.getExpenseById(expenseId)
@@ -38,7 +43,7 @@ class ExpenseDetailViewModel @Inject constructor(
     val deleteSuccess: StateFlow<Boolean> = _deleteSuccess.asStateFlow()
 
     fun deleteExpense() {
-        viewModelScope.launch {
+        actionErrors.launch(viewModelScope, R.string.error_deleting) {
             val currentExpense = expense.value ?: return@launch
             expenseRepository.deleteExpense(currentExpense)
             // Обновляем пробег автомобиля после удаления

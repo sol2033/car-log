@@ -2,6 +2,7 @@ package com.carlog.presentation.screens.welcome
 
 import androidx.lifecycle.ViewModel
 import com.carlog.data.preferences.AppPreferences
+import com.carlog.data.preferences.ignoringDiskErrors
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 
@@ -11,6 +12,6 @@ class WelcomeViewModel @Inject constructor(
 ) : ViewModel() {
 
     suspend fun completeFirstLaunch() {
-        appPreferences.setFirstLaunchCompleted()
+        ignoringDiskErrors { appPreferences.setFirstLaunchCompleted() }
     }
 }

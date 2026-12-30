@@ -2,6 +2,8 @@ package com.carlog.domain.model
 
 import com.carlog.util.toDecimalOrNull
 import java.time.LocalDate
+import com.carlog.R
+import com.carlog.util.UiText
 
 /**
  * Правила формы оценки рыночной стоимости (1.5.0). Чистые функции без IO (правило 9).
@@ -12,34 +14,34 @@ import java.time.LocalDate
  */
 object ValuationFormRules {
 
-    fun estimateError(raw: String): String? {
-        if (raw.isBlank()) return "Обязательное поле"
+    fun estimateError(raw: String): UiText? {
+        if (raw.isBlank()) return UiText(R.string.error_required_field)
         return positiveError(raw)
     }
 
-    fun marketMinError(minRaw: String, maxRaw: String): String? = when {
+    fun marketMinError(minRaw: String, maxRaw: String): UiText? = when {
         minRaw.isBlank() && maxRaw.isBlank() -> null
-        minRaw.isBlank() -> "Укажите обе границы рынка"
+        minRaw.isBlank() -> UiText(R.string.error_market_both)
         else -> positiveError(minRaw)
     }
 
-    fun marketMaxError(minRaw: String, maxRaw: String): String? {
+    fun marketMaxError(minRaw: String, maxRaw: String): UiText? {
         if (minRaw.isBlank() && maxRaw.isBlank()) return null
-        if (maxRaw.isBlank()) return "Укажите обе границы рынка"
+        if (maxRaw.isBlank()) return UiText(R.string.error_market_both)
         positiveError(maxRaw)?.let { return it }
         val min = minRaw.toDecimalOrNull() ?: return null
         val max = maxRaw.toDecimalOrNull() ?: return null
-        return if (min > max) "Меньше нижней границы" else null
+        return if (min > max) UiText(R.string.error_market_max_below_min) else null
     }
 
-    fun dateError(date: LocalDate?, today: LocalDate): String? = when {
-        date == null -> "Обязательное поле"
-        date.isAfter(today) -> "Дата в будущем"
+    fun dateError(date: LocalDate?, today: LocalDate): UiText? = when {
+        date == null -> UiText(R.string.error_required_field)
+        date.isAfter(today) -> UiText(R.string.error_date_future)
         else -> null
     }
 
-    private fun positiveError(raw: String): String? {
+    private fun positiveError(raw: String): UiText? {
         val value = raw.toDecimalOrNull()
-        return if (value == null || value <= 0) "Введите сумму числом больше нуля" else null
+        return if (value == null || value <= 0) UiText(R.string.error_positive_amount) else null
     }
 }

@@ -1,6 +1,8 @@
 package com.carlog.util
 
+import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.stringResource
 import com.carlog.data.preferences.Currency
 import com.carlog.presentation.util.LocalCurrency
 import java.text.DecimalFormat
@@ -35,3 +37,13 @@ fun formatNumber(value: Double): String {
 fun formatNumber(value: Int): String {
     return DecimalFormat("#,##0").format(value)
 }
+
+/** Объём топлива — до тысячных, как в чеке */
+fun formatVolume(value: Double): String = DecimalFormat("#,##0.###").format(value)
+
+/**
+ * Подпись поля с деньгами: в строках ресурсов стоит «₽», а показать надо валюту из настроек.
+ */
+@Composable
+fun moneyLabel(@StringRes id: Int, vararg args: Any): String =
+    stringResource(id, *args).replace(Currency.RUB.symbol, LocalCurrency.current.symbol)

@@ -14,11 +14,13 @@ import com.patrykandpatrick.vico.compose.chart.Chart
 import com.patrykandpatrick.vico.compose.chart.line.lineChart
 import com.patrykandpatrick.vico.compose.chart.line.lineSpec
 import com.patrykandpatrick.vico.compose.component.lineComponent
+import com.patrykandpatrick.vico.compose.component.shapeComponent
 import com.patrykandpatrick.vico.compose.component.textComponent
 import com.patrykandpatrick.vico.compose.style.ProvideChartStyle
 import com.patrykandpatrick.vico.core.axis.AxisItemPlacer
 import com.patrykandpatrick.vico.core.axis.AxisPosition
 import com.patrykandpatrick.vico.core.axis.formatter.AxisValueFormatter
+import com.patrykandpatrick.vico.core.component.shape.Shapes
 import com.patrykandpatrick.vico.core.entry.entryModelOf
 import com.patrykandpatrick.vico.core.entry.entryOf
 
@@ -66,7 +68,19 @@ fun VicoLineChart(
     val textColor = MaterialTheme.colorScheme.onSurface
     val axisLineColor = MaterialTheme.colorScheme.onSurfaceVariant
 
-    val lineChartConfig = if (lineColor != Color.Unspecified) {
+    val lineChartConfig = if (data.size == 1) {
+        // Линию по одной точке не провести — без маркера график выглядел пустым
+        val color = if (lineColor != Color.Unspecified) lineColor else MaterialTheme.colorScheme.primary
+        lineChart(
+            lines = listOf(
+                lineSpec(
+                    lineColor = color,
+                    point = shapeComponent(shape = Shapes.pillShape, color = color),
+                    pointSize = 10.dp
+                )
+            )
+        )
+    } else if (lineColor != Color.Unspecified) {
         lineChart(lines = listOf(lineSpec(lineColor = lineColor)))
     } else {
         lineChart()

@@ -32,7 +32,9 @@ internal class StatisticsLabels(locale: Locale) {
 
     fun week(number: Int): String = if (english) "week $number" else "неделя $number"
 
-    fun monthShort(month: Month): String = month.getDisplayName(TextStyle.SHORT, monthLocale)
+    // STANDALONE — именительный падеж: «май», а не «мая»
+    fun monthShort(month: Month): String =
+        month.getDisplayName(if (english) TextStyle.SHORT else TextStyle.SHORT_STANDALONE, monthLocale)
 
     // У английского нет отдельной «standalone»-формы: JDK отдаёт на неё номер месяца
     fun monthFull(month: Month): String =

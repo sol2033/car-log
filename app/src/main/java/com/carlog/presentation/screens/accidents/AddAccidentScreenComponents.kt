@@ -1,5 +1,7 @@
 package com.carlog.presentation.screens.accidents
 
+import com.carlog.presentation.components.rememberAttachmentSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import com.carlog.util.formatCurrency
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
@@ -21,6 +23,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.carlog.R
+import com.carlog.presentation.components.ErrorText
+import com.carlog.presentation.util.LocalCurrency
 import com.carlog.presentation.components.quantityPriceText
 import com.carlog.presentation.components.AttachmentsPicker
 import com.carlog.presentation.screens.accidents.AddAccidentViewModel
@@ -28,6 +32,8 @@ import com.carlog.presentation.components.EventPart
 import com.carlog.presentation.components.ConfirmDeleteDialog
 import com.carlog.presentation.components.EventPartDialog
 import com.carlog.presentation.components.MoneyVisualTransformation
+import com.carlog.util.UiText
+import com.carlog.presentation.components.text
 
 @Composable
 fun PayoutsSection(
@@ -38,9 +44,9 @@ fun PayoutsSection(
     kaskoPayout: String,
     hasCulpritPayout: Boolean,
     culpritPayout: String,
-    osagoPayoutError: String?,
-    kaskoPayoutError: String?,
-    culpritPayoutError: String?,
+    osagoPayoutError: UiText?,
+    kaskoPayoutError: UiText?,
+    culpritPayoutError: UiText?,
     onToggleOsago: (Boolean) -> Unit,
     onOsagoAmountChange: (String) -> Unit,
     onToggleKasko: (Boolean) -> Unit,
@@ -50,14 +56,14 @@ fun PayoutsSection(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
-            text = "Выплаты по страховке",
+            text = stringResource(R.string.payouts_form_title),
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold
         )
         
         if (isUserAtFault) {
             Text(
-                text = "Доступна только выплата по КАСКО (вы виновник)",
+                text = stringResource(R.string.payouts_kasko_only),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.tertiary
             )
@@ -65,7 +71,7 @@ fun PayoutsSection(
         
         // ОСАГО
         PayoutItem(
-            title = "По ОСАГО",
+            title = stringResource(R.string.payout_osago),
             enabled = !isUserAtFault,
             checked = hasOsagoPayout,
             amount = osagoPayout,
@@ -76,7 +82,7 @@ fun PayoutsSection(
         
         // КАСКО
         PayoutItem(
-            title = "По КАСКО",
+            title = stringResource(R.string.payout_kasko),
             enabled = true,
             checked = hasKaskoPayout,
             amount = kaskoPayout,
@@ -87,7 +93,7 @@ fun PayoutsSection(
         
         // От виновника
         PayoutItem(
-            title = "От виновника ДТП",
+            title = stringResource(R.string.payout_culprit_form),
             enabled = !isUserAtFault,
             checked = hasCulpritPayout,
             amount = culpritPayout,
@@ -106,7 +112,7 @@ fun PayoutsSection(
 fun CompensationSection(
     hasCompensationPaid: Boolean,
     compensationPaid: String,
-    error: String?,
+    error: UiText?,
     onToggle: (Boolean) -> Unit,
     onAmountChange: (String) -> Unit
 ) {
@@ -139,7 +145,7 @@ private fun PayoutItem(
     enabled: Boolean,
     checked: Boolean,
     amount: String,
-    error: String?,
+    error: UiText?,
     onCheckedChange: (Boolean) -> Unit,
     onAmountChange: (String) -> Unit
 ) {
@@ -156,7 +162,10 @@ private fun PayoutItem(
         
         Text(
             text = title,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .clickable(enabled = enabled) { onCheckedChange(!checked) }
+                .padding(vertical = 12.dp),
             color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
         )
         
@@ -166,13 +175,13 @@ private fun PayoutItem(
                 onValueChange = onAmountChange,
                 label = { Text(stringResource(R.string.amount_label)) },
                 modifier = Modifier.width(140.dp),
-                suffix = { Text("₽") },
+                suffix = { Text(LocalCurrency.current.symbol) },
                 singleLine = true,
                 // Без цифровой клавиатуры сюда легко попадало «15к» — и сумма молча терялась
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 visualTransformation = MoneyVisualTransformation,
                 isError = error != null,
-                supportingText = error?.let { { Text(it) } }
+                supportingText = error?.let { { ErrorText(it) } }
             )
         }
     }
@@ -184,8 +193,8 @@ fun RepairSection(
     addedParts: List<EventPart>,
     serviceCost: String,
     totalRepairCost: String,
-    serviceCostError: String?,
-    totalRepairCostError: String?,
+    serviceCostError: UiText?,
+    totalRepairCostError: UiText?,
     onToggleRepairMethod: (Boolean) -> Unit,
     onAddPart: (EventPart) -> Unit,
     onUpdatePart: (Int, EventPart) -> Unit,
@@ -195,13 +204,13 @@ fun RepairSection(
     onTotalRepairCostChange: (String) -> Unit
 ) {
     // null — окно закрыто, -1 — добавление новой запчасти, иначе индекс редактируемой
-    var editedPartIndex by remember { mutableStateOf<Int?>(null) }
+    var editedPartIndex by rememberSaveable { mutableStateOf<Int?>(null) }
     // Корзинка стоит вплотную к цене — промах стирал введённую запчасть без вопроса
-    var partToRemove by remember { mutableStateOf<Int?>(null) }
+    var partToRemove by rememberSaveable { mutableStateOf<Int?>(null) }
     
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
-            text = "Стоимость ремонта",
+            text = stringResource(R.string.repair_cost_title),
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold
         )
@@ -215,7 +224,10 @@ fun RepairSection(
                 selected = usePartsForRepair,
                 onClick = { onToggleRepairMethod(true) }
             )
-            Text(stringResource(R.string.by_parts_label), modifier = Modifier.padding(start = 8.dp))
+            Text(
+                stringResource(R.string.by_parts_label),
+                modifier = Modifier.clickable { onToggleRepairMethod(true) }.padding(start = 8.dp, top = 12.dp, bottom = 12.dp)
+            )
             
             Spacer(modifier = Modifier.width(16.dp))
             
@@ -223,7 +235,10 @@ fun RepairSection(
                 selected = !usePartsForRepair,
                 onClick = { onToggleRepairMethod(false) }
             )
-            Text(stringResource(R.string.total_amount_label), modifier = Modifier.padding(start = 8.dp))
+            Text(
+                stringResource(R.string.total_amount_label),
+                modifier = Modifier.clickable { onToggleRepairMethod(false) }.padding(start = 8.dp, top = 12.dp, bottom = 12.dp)
+            )
         }
         
         if (usePartsForRepair) {
@@ -263,12 +278,14 @@ fun RepairSection(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
+                                    // Отдельной строкой: рядом с названием «2 × 12 500 ₽ = …»
+                                    // оставляло ему пару букв
+                                    Text(
+                                        text = quantityPriceText(part.price, part.quantity),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
-                                Text(
-                                    text = quantityPriceText(part.price, part.quantity),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
                                 IconButton(onClick = { partToRemove = index }) {
                                     Icon(
                                         Icons.Default.Delete,
@@ -286,11 +303,11 @@ fun RepairSection(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "Сумма запчастей:",
+                                text = stringResource(R.string.parts_sum),
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "${addedParts.sumOf { part -> part.price }} ₽",
+                                text = formatCurrency(addedParts.sumOf { part -> part.price }),
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary
                             )
@@ -315,12 +332,12 @@ fun RepairSection(
                 onValueChange = onServiceCostChange,
                 label = { Text(stringResource(R.string.labor_cost_optional)) },
                 modifier = Modifier.fillMaxWidth(),
-                suffix = { Text("₽") },
+                suffix = { Text(LocalCurrency.current.symbol) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 visualTransformation = MoneyVisualTransformation,
                 isError = serviceCostError != null,
-                supportingText = serviceCostError?.let { { Text(it) } },
+                supportingText = serviceCostError?.let { { ErrorText(it) } },
                 leadingIcon = {
                     Icon(Icons.Default.Build, contentDescription = null)
                 }
@@ -346,7 +363,7 @@ fun RepairSection(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Итого:",
+                            text = stringResource(R.string.total_label),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -366,12 +383,12 @@ fun RepairSection(
                 onValueChange = onTotalRepairCostChange,
                 label = { Text(stringResource(R.string.total_repair_cost_label)) },
                 modifier = Modifier.fillMaxWidth(),
-                suffix = { Text("₽") },
+                suffix = { Text(LocalCurrency.current.symbol) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 visualTransformation = MoneyVisualTransformation,
                 isError = totalRepairCostError != null,
-                supportingText = totalRepairCostError?.let { { Text(it) } },
+                supportingText = totalRepairCostError?.let { { ErrorText(it) } },
                 leadingIcon = {
                     Icon(Icons.Default.Build, contentDescription = null)
                 }
@@ -434,16 +451,13 @@ fun DocumentSection(
     // Открепление протокола — тоже потеря: файл уже выбран и скопирован в хранилище
     var showDetachDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val saveDocument = rememberAttachmentSaver(FileHelper::saveDocumentToInternalStorage) { onDocumentSelected(it) }
     val documentPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         // Копируем PDF во внутреннее хранилище (как фото): сырой content:// URI
         // со временем протухает и не попадает в бэкапы
-        uri?.let {
-            FileHelper.saveDocumentToInternalStorage(context, it)?.let { savedPath ->
-                onDocumentSelected(savedPath)
-            }
-        }
+        saveDocument(listOfNotNull(uri))
     }
     
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -453,7 +467,7 @@ fun DocumentSection(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Документ ДТП (PDF)",
+                text = stringResource(R.string.accident_document_title),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold
             )
@@ -466,7 +480,7 @@ fun DocumentSection(
                     contentDescription = null
                 )
                 Spacer(modifier = Modifier.width(4.dp))
-                Text(if (documentPath != null) "Изменить" else "Добавить")
+                Text(if (documentPath != null) stringResource(R.string.change_action) else stringResource(R.string.add))
             }
         }
         
@@ -492,7 +506,7 @@ fun DocumentSection(
                             tint = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = "Документ прикреплен",
+                            text = stringResource(R.string.document_attached),
                             style = MaterialTheme.typography.bodyMedium
                         )
                     }
@@ -508,7 +522,7 @@ fun DocumentSection(
             }
         } else {
             Text(
-                text = "Документ не добавлен",
+                text = stringResource(R.string.document_not_added_label),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

@@ -1,5 +1,6 @@
 package com.carlog.di
 
+import com.carlog.data.local.DbTransaction
 import com.carlog.data.local.dao.FineDao
 import com.carlog.data.local.dao.*
 import com.carlog.data.repository.CarRepository
@@ -25,11 +26,13 @@ object RepositoryModule {
         expenseDao: ExpenseDao,
         carDocumentDao: CarDocumentDao,
         oilTopUpDao: OilTopUpDao,
-        fineDao: FineDao
+        fineDao: FineDao,
+        wheelDao: com.carlog.data.local.dao.WheelDao,
+        transaction: DbTransaction
     ): CarRepository {
         return CarRepository(
             carDao, breakdownDao, refuelingDao, consumableDao,
-            partDao, accidentDao, expenseDao, carDocumentDao, oilTopUpDao, fineDao
+            partDao, accidentDao, expenseDao, carDocumentDao, oilTopUpDao, fineDao, wheelDao, transaction
         )
     }
 }

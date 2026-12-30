@@ -13,6 +13,8 @@ import androidx.compose.ui.unit.dp
 import com.carlog.R
 import com.carlog.domain.model.FuelConsumptionCalculator
 import com.carlog.domain.model.FuelGroupConsumption
+import com.carlog.util.DateUtils
+import com.carlog.util.PickerDates
 import java.text.DecimalFormat
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -23,6 +25,7 @@ import java.time.format.DateTimeFormatter
  *
  * Точка отсчёта общая для машины: запрос, отмена и сброс действуют на все типы топлива.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FuelConsumptionBlock(
     summary: FuelGroupConsumption,
@@ -31,25 +34,43 @@ fun FuelConsumptionBlock(
     onRequestReset: () -> Unit,
     onCancelPending: () -> Unit,
     onClearReset: () -> Unit,
+    onStartFrom: (LocalDate) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var showResetDialog by remember { mutableStateOf(false) }
+    var showDatePicker by remember { mutableStateOf(false) }
 
+    // С какого момента считать расход: вся история, с даты или со следующей заправки (после пропуска)
     if (showResetDialog) {
         AlertDialog(
             onDismissRequest = { showResetDialog = false },
-            title = { Text(stringResource(R.string.fuel_reset_dialog_title)) },
-            text = { Text(stringResource(R.string.fuel_reset_dialog_message)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showResetDialog = false
-                        onRequestReset()
+            title = { Text(stringResource(R.string.fuel_start_title)) },
+            text = {
+                Column {
+                    listOf(
+                        R.string.fuel_start_all to { onClearReset() },
+                        R.string.fuel_start_date to { showDatePicker = true },
+                        R.string.fuel_start_next to { onRequestReset() }
+                    ).forEach { (label, action) ->
+                        TextButton(
+                            onClick = {
+                                showResetDialog = false
+                                action()
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(stringResource(label), modifier = Modifier.fillMaxWidth())
+                        }
                     }
-                ) {
-                    Text(stringResource(R.string.fuel_reset_dialog_confirm))
+                    Text(
+                        text = stringResource(R.string.fuel_start_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp)
+                    )
                 }
             },
+            confirmButton = {},
             dismissButton = {
                 TextButton(onClick = { showResetDialog = false }) {
                     Text(stringResource(R.string.cancel))
@@ -58,8 +79,36 @@ fun FuelConsumptionBlock(
         )
     }
 
+    if (showDatePicker) {
+        // Календарь работает в UTC — только через PickerDates (правило 2)
+        val initial = consumptionSince?.let { DateUtils.startOfDayMillis(it) } ?: System.currentTimeMillis()
+        val pickerState = rememberDatePickerState(initialSelectedDateMillis = PickerDates.toPicker(initial))
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    pickerState.selectedDateMillis?.let {
+                        onStartFrom(DateUtils.toLocalDate(PickerDates.fromPicker(it)))
+                    }
+                    showDatePicker = false
+                }) { Text(stringResource(R.string.ok)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
+        ) {
+            DatePicker(state = pickerState)
+        }
+    }
+
+    val unit = storedLabel(summary.unit)
     val consumption = summary.consumption
     val approx = consumption?.isApproximate == true
+    // Погрешность сравнима с расходом — цифра ничего не значит
+    val uncertain = consumption?.isTooUncertain == true
+    val error = consumption?.errorPer100Km
 
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
@@ -68,13 +117,20 @@ fun FuelConsumptionBlock(
         ) {
             ValueLine(
                 label = stringResource(R.string.fuel_average_consumption),
-                value = if (consumption != null) {
-                    (if (approx) "≈ " else "") + stringResource(
+                value = when {
+                    consumption == null || uncertain -> "—"
+                    error != null -> (if (approx) "≈ " else "") + stringResource(
+                        R.string.fuel_consumption_value_error,
+                        formatAmount(consumption.per100Km),
+                        formatAmount(error),
+                        unit
+                    )
+                    else -> (if (approx) "≈ " else "") + stringResource(
                         R.string.fuel_consumption_value,
                         formatAmount(consumption.per100Km),
-                        summary.unit
+                        unit
                     )
-                } else "—",
+                },
                 modifier = Modifier.weight(1f)
             )
             // Пропущенная заправка сбивает средний расход навсегда:
@@ -98,8 +154,20 @@ fun FuelConsumptionBlock(
                 if (consumptionSince != null) stringResource(R.string.fuel_reset_need_more)
                 else stringResource(R.string.fuel_need_two_refuelings)
             )
-        } else if (approx) {
-            Hint(stringResource(R.string.fuel_consumption_approx_gas))
+        } else {
+            if (uncertain) {
+                Hint(stringResource(R.string.fuel_consumption_too_uncertain, formatAmount(error ?: 0.0), unit))
+            }
+            if (approx) Hint(stringResource(R.string.fuel_consumption_approx_gas))
+            if (!consumption.basedOnFullTanks) {
+                when {
+                    consumption.fullTanksTooClose -> Hint(stringResource(R.string.fuel_full_tanks_too_close))
+                    // Учёт полного бака включён, но двух полных в окне ещё нет
+                    summary.fullTankMode -> Hint(stringResource(R.string.fuel_full_tank_need_two))
+                    !uncertain && error != null -> Hint(stringResource(R.string.fuel_consumption_partial_hint))
+                }
+                if (summary.tankCapacity == null) Hint(stringResource(R.string.fuel_error_unknown))
+            }
         }
 
         ResetState(resetPending, consumptionSince, onCancelPending, onClearReset)
@@ -121,7 +189,8 @@ fun FuelConsumptionBlock(
                     stringResource(R.string.fuel_range_value, DecimalFormat("#,##0").format(range))
             } else "—"
         )
-        if (summary.tankCapacity == null) {
+        // Без полного бака об объёме уже сказано подсказкой о точности — не повторяем
+        if (summary.tankCapacity == null && consumption?.basedOnFullTanks == true) {
             // Машины, заведённые до 1.4.0: объёма нет, и выдумывать его нельзя
             Hint(
                 stringResource(
@@ -140,11 +209,12 @@ fun FuelConsumptionBlock(
 private fun ValueLine(label: String, value: String, modifier: Modifier = Modifier) {
     Row(
         modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = label,
+            modifier = Modifier.weight(1f),
             style = MaterialTheme.typography.bodyMedium,
             color = LocalContentColor.current.copy(alpha = 0.7f)
         )

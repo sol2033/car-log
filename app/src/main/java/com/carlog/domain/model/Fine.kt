@@ -57,7 +57,7 @@ data class Fine(
     val notes: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
-) {
+) : java.io.Serializable {
     /** Что показывать в списке: своя формулировка у «Другого», иначе сам тип */
     val displayViolation: String
         get() = if (violationType == FineViolationTypes.OTHER && !customViolation.isNullOrBlank()) {

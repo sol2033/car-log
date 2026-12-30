@@ -138,4 +138,36 @@ class PartsVisibilityTest {
         // Правило 5: данные изменились — авто-бэкап должен об этом узнать
         coVerify { dataChangeNotifier.notifyDataChanged() }
     }
+
+    /** Регрессия: пробег поломки доезжал до машины только при следующем запуске */
+    @Test
+    fun `отметка о поломке поднимает пробег машины`() = runTest(dispatcher) {
+        val strut = part(1, "Стойка", visible = true)
+        every { partRepository.getPartsByCarId(1) } returns flowOf(listOf(strut))
+        every { partRepository.getPartById(1) } returns flowOf(strut)
+        val handle = SavedStateHandle(mapOf("carId" to 1L, "partId" to 1L))
+
+        PartsViewModel(partRepository, carRepository, dataChangeNotifier, handle)
+            .markPartAsBroken(strut, 1_000, 120_000)
+        PartDetailViewModel(partRepository, carRepository, dataChangeNotifier, handle)
+            .markPartAsBroken(strut, 1_000, 130_000)
+        advanceUntilIdle()
+
+        coVerify { carRepository.updateCarMileageIfNeeded(1, 120_000) }
+        coVerify { carRepository.updateCarMileageIfNeeded(1, 130_000) }
+    }
+
+    @Test
+    fun `удаление сломанной запчасти пересчитывает пробег от поломки`() = runTest(dispatcher) {
+        val broken = part(1, "Стойка", visible = true).copy(isBroken = true, breakdownMileage = 120_000)
+        every { partRepository.getPartsByCarId(1) } returns flowOf(listOf(broken))
+        every { partRepository.getPartById(1) } returns flowOf(broken)
+        val handle = SavedStateHandle(mapOf("carId" to 1L, "partId" to 1L))
+
+        PartsViewModel(partRepository, carRepository, dataChangeNotifier, handle).deletePart(broken)
+        PartDetailViewModel(partRepository, carRepository, dataChangeNotifier, handle).deletePart(broken) {}
+        advanceUntilIdle()
+
+        coVerify(exactly = 2) { carRepository.updateCarMileageAfterDelete(1, 120_000) }
+    }
 }

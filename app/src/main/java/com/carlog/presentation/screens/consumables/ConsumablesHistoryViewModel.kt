@@ -30,9 +30,10 @@ class ConsumablesHistoryViewModel @Inject constructor(
     }
     
     private fun loadCategories() {
-        consumableRepository.getActiveConsumablesByCarId(carId)
+        consumableRepository.getConsumablesByCarId(carId)
             .map { consumables ->
-                // Получаем уникальные категории из активных расходников.
+                // Категории всех расходников, а не только активных: последний в категории
+                // сняли — её старые записи иначе было не открыть.
                 // Разовые позиции «Другое» историей замен не обладают — пропускаем
                 val categories = consumables
                     .map { it.category }

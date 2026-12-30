@@ -1,5 +1,7 @@
 package com.carlog.presentation.screens.fines
 
+import com.carlog.presentation.components.ActionErrors
+import com.carlog.R
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.carlog.data.backup.DataChangeNotifier
@@ -24,14 +26,18 @@ class FinesViewModel @Inject constructor(
     private val dataChangeNotifier: DataChangeNotifier
 ) : ViewModel() {
 
+    /** Сбои действий, у которых нет своей формы */
+    val actionErrors = ActionErrors()
+
     private val _carId = MutableStateFlow<Long?>(null)
 
-    val fines = _carId.filterNotNull().flatMapLatest { id ->
+    /** null — данные ещё не пришли: без этого экран на миг показывал «Нет записей» */
+    val fines: StateFlow<List<Fine>?> = _carId.filterNotNull().flatMapLatest { id ->
         fineRepository.getFinesByCarId(id)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
-        initialValue = emptyList()
+        initialValue = null
     )
 
     val totalPaid = _carId.filterNotNull().flatMapLatest { id ->
@@ -63,7 +69,7 @@ class FinesViewModel @Inject constructor(
     }
 
     fun deleteFine(fine: Fine) {
-        viewModelScope.launch {
+        actionErrors.launch(viewModelScope, R.string.error_deleting) {
             fineRepository.deleteFine(fine)
             dataChangeNotifier.notifyDataChanged()
         }
@@ -75,14 +81,14 @@ class FinesViewModel @Inject constructor(
      * не должен стоить лишнего диалога.
      */
     fun markAsPaid(fine: Fine) {
-        viewModelScope.launch {
+        actionErrors.launch(viewModelScope) {
             fineRepository.markAsPaid(fine, System.currentTimeMillis(), null)
             dataChangeNotifier.notifyDataChanged()
         }
     }
 
     fun markAsUnpaid(fine: Fine) {
-        viewModelScope.launch {
+        actionErrors.launch(viewModelScope) {
             fineRepository.markAsUnpaid(fine)
             dataChangeNotifier.notifyDataChanged()
         }

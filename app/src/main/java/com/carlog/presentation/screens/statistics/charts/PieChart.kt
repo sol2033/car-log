@@ -1,5 +1,6 @@
 package com.carlog.presentation.screens.statistics.charts
 
+import com.carlog.util.formatNumber
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
@@ -12,6 +13,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
+import com.carlog.domain.model.CostDistributionItem
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -20,6 +22,27 @@ data class PieChartData(
     val value: Float,
     val color: Color
 )
+
+/**
+ * Не больше [max] долей: мелкие сворачиваются в одну [otherLabel]. Просто отбросить хвост
+ * нельзя — проценты круга считаются от суммы показанных долей и завышались бы.
+ */
+fun List<CostDistributionItem>.foldTail(max: Int, otherLabel: String): List<CostDistributionItem> {
+    if (size <= max) return this
+    val sorted = sortedByDescending { it.amount }
+    val rest = sorted.drop(max - 1)
+    return sorted.take(max - 1) + CostDistributionItem(
+        category = otherLabel,
+        amount = rest.sumOf { it.amount },
+        percentage = rest.sumOf { it.percentage.toDouble() }.toFloat()
+    )
+}
+
+/** Доля для легенды: до десятых, а ненулевая мелочь не превращается в «0%» */
+internal fun pieShareText(share: Float): String {
+    val percent = share * 100.0
+    return if (percent > 0 && percent < 0.1) "<${formatNumber(0.1)}%" else "${formatNumber(percent)}%"
+}
 
 @Composable
 fun SimplePieChart(
@@ -30,8 +53,6 @@ fun SimplePieChart(
     
     val total = data.sumOf { it.value.toDouble() }.toFloat()
     if (total == 0f) return
-    
-    val surfaceColor = MaterialTheme.colorScheme.surface
     
     Column(
         modifier = modifier,
@@ -46,6 +67,9 @@ fun SimplePieChart(
             val radius = canvasSize / 2
             val center = Offset(size.width / 2, size.height / 2)
             
+            // Кольцо, а не круг с закрашенной серединой: та была цвета экрана и пятном лежала на карточке
+            val ring = radius * 0.5f
+            val middle = radius - ring / 2
             var startAngle = -90f
             
             data.forEach { item ->
@@ -55,20 +79,14 @@ fun SimplePieChart(
                     color = item.color,
                     startAngle = startAngle,
                     sweepAngle = sweepAngle,
-                    useCenter = true,
-                    topLeft = Offset(center.x - radius, center.y - radius),
-                    size = Size(radius * 2, radius * 2)
+                    useCenter = false,
+                    topLeft = Offset(center.x - middle, center.y - middle),
+                    size = Size(middle * 2, middle * 2),
+                    style = Stroke(width = ring)
                 )
                 
                 startAngle += sweepAngle
             }
-            
-            // Draw circle in center for donut effect using theme surface color
-            drawCircle(
-                color = surfaceColor,
-                radius = radius * 0.5f,
-                center = center
-            )
         }
         
         Spacer(modifier = Modifier.height(16.dp))
@@ -81,10 +99,11 @@ fun SimplePieChart(
             data.forEach { item ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
+                        modifier = Modifier.weight(1f),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -97,7 +116,7 @@ fun SimplePieChart(
                         )
                     }
                     Text(
-                        text = "${(item.value / total * 100).toInt()}%",
+                        text = pieShareText(item.value / total),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary
                     )

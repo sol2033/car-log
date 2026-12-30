@@ -1,9 +1,12 @@
 package com.carlog.data.preferences
 
+import com.carlog.domain.model.TireSeasonDates
+import java.time.MonthDay
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
@@ -45,9 +48,15 @@ class AppPreferences @Inject constructor(
         private val IS_FIRST_LAUNCH_KEY = booleanPreferencesKey("is_first_launch")
         private val WHATS_NEW_SHOWN_FOR_KEY = stringPreferencesKey("whats_new_shown_for")
         private val OIL_CONSUMPTION_ENABLED_KEY = booleanPreferencesKey("oil_consumption_enabled")
+        private val TREAD_TRACKING_KEY = booleanPreferencesKey("tread_tracking_enabled")
+        private val TIRE_SEASON_REMINDER_KEY = booleanPreferencesKey("tire_season_reminder")
+        private val TIRE_SUMMER_KEY = stringPreferencesKey("tire_summer_date")
+        private val TIRE_WINTER_KEY = stringPreferencesKey("tire_winter_date")
         private val OIL_VOLUME_UNIT_KEY = stringPreferencesKey("oil_volume_unit")
         private val REMINDERS_ENABLED_KEY = booleanPreferencesKey("reminders_enabled")
         private val NOTIFICATION_PERMISSION_ASKED_KEY = booleanPreferencesKey("notification_permission_asked")
+        private val NOTIFICATION_PERMISSION_ASKED_INSTALL_KEY =
+            longPreferencesKey("notification_permission_asked_install")
     }
 
     // === Напоминания (1.5.0) ===
@@ -69,14 +78,66 @@ class AppPreferences @Inject constructor(
     /**
      * Спрашивали ли разрешение на уведомления (Android 13+) при запуске. Спрашиваем один раз:
      * отказ уважаем, а включить уведомления снова можно переключателем в настройках.
+     *
+     * Запоминаем вместе с временем установки: копия Google возвращает настройки после
+     * переустановки, а само разрешение — нет, и о нём больше никогда не спросили бы.
      */
     val notificationPermissionAsked: Flow<Boolean> = dataStore.data.map { preferences ->
-        preferences[NOTIFICATION_PERMISSION_ASKED_KEY] ?: false
+        val askedForInstall = preferences[NOTIFICATION_PERMISSION_ASKED_INSTALL_KEY]
+        when {
+            askedForInstall != null -> askedForInstall == packageInfo.firstInstallTime
+            // Спросили до того, как стали запоминать установку: верим, если приложение обновили
+            packageInfo.lastUpdateTime > packageInfo.firstInstallTime ->
+                preferences[NOTIFICATION_PERMISSION_ASKED_KEY] ?: false
+            else -> false
+        }
     }
+
+    private val packageInfo by lazy { context.packageManager.getPackageInfo(context.packageName, 0) }
 
     suspend fun setNotificationPermissionAsked() {
         dataStore.edit { preferences ->
-            preferences[NOTIFICATION_PERMISSION_ASKED_KEY] = true
+            preferences[NOTIFICATION_PERMISSION_ASKED_INSTALL_KEY] = packageInfo.firstInstallTime
+        }
+    }
+
+    // === Колёса ===
+
+    /** Подсказку «в истории есть ещё шины» скрыли; сами записи остаются в истории расходников */
+    fun oldTiresHidden(carId: Long): Flow<Boolean> =
+        dataStore.data.map { it[booleanPreferencesKey("old_tires_hidden_$carId")] ?: false }
+
+    suspend fun hideOldTires(carId: Long) {
+        dataStore.edit { it[booleanPreferencesKey("old_tires_hidden_$carId")] = true }
+    }
+
+    /** Записывать ли остаток протектора. По умолчанию выключено: меряют его немногие */
+    val treadTrackingEnabled: Flow<Boolean> = dataStore.data.map { it[TREAD_TRACKING_KEY] ?: false }
+
+    suspend fun setTreadTrackingEnabled(enabled: Boolean) {
+        dataStore.edit { it[TREAD_TRACKING_KEY] = enabled }
+    }
+
+    /** Напоминать ли о сезонной смене шин; по умолчанию выключено */
+    val tireSeasonReminderEnabled: Flow<Boolean> = dataStore.data.map { it[TIRE_SEASON_REMINDER_KEY] ?: false }
+
+    suspend fun setTireSeasonReminderEnabled(enabled: Boolean) {
+        dataStore.edit { it[TIRE_SEASON_REMINDER_KEY] = enabled }
+    }
+
+    val tireSeasonDates: Flow<TireSeasonDates> = dataStore.data.map { preferences ->
+        fun day(key: Preferences.Key<String>, default: MonthDay) =
+            preferences[key]?.let { runCatching { MonthDay.parse(it) }.getOrNull() } ?: default
+        TireSeasonDates(
+            summer = day(TIRE_SUMMER_KEY, TireSeasonDates.DEFAULT_SUMMER),
+            winter = day(TIRE_WINTER_KEY, TireSeasonDates.DEFAULT_WINTER)
+        )
+    }
+
+    suspend fun setTireSeasonDates(dates: TireSeasonDates) {
+        dataStore.edit {
+            it[TIRE_SUMMER_KEY] = dates.summer.toString()
+            it[TIRE_WINTER_KEY] = dates.winter.toString()
         }
     }
 
@@ -134,8 +195,15 @@ class AppPreferences @Inject constructor(
             upkeepExcludedCategories = preferences[statsUpkeepExcludedKey(carId)]
                 ?.mapNotNull { name -> CostCategory.entries.firstOrNull { it.name == name } }
                 ?.toSet()
-                ?: StatisticsSettings.DEFAULT_UPKEEP_EXCLUDED
+                ?: StatisticsSettings.DEFAULT_UPKEEP_EXCLUDED,
+            // Ключа нет — по умолчанию учёт полного бака включён
+            fullTankTracking = preferences[statsFullTankKey(carId)] ?: true
         )
+    }
+
+    /** Учитывать ли отметки «до полного бака» в расходе топлива этой машины */
+    suspend fun setFullTankTracking(carId: Long, enabled: Boolean) {
+        dataStore.edit { it[statsFullTankKey(carId)] = enabled }
     }
 
     suspend fun setStatisticsBlockVisible(carId: Long, block: StatisticsBlock, visible: Boolean) {
@@ -167,6 +235,7 @@ class AppPreferences @Inject constructor(
         }
     }
 
+    private fun statsFullTankKey(carId: Long) = booleanPreferencesKey("stats_full_tank_$carId")
     private fun statsHiddenKey(carId: Long) = stringSetPreferencesKey("stats_hidden_blocks_$carId")
     private fun statsRepairsUnitKey(carId: Long) = stringPreferencesKey("stats_repairs_unit_$carId")
     private fun statsRepairsAccumulationKey(carId: Long) = stringPreferencesKey("stats_repairs_accumulation_$carId")

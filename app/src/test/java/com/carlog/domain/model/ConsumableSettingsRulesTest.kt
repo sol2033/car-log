@@ -1,5 +1,7 @@
 package com.carlog.domain.model
 
+import com.carlog.util.UiText
+import com.carlog.R
 import com.carlog.domain.model.ConsumableSettingsRules.Parsed
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -28,9 +30,16 @@ class ConsumableSettingsRulesTest {
     }
 
     @Test
-    fun `пустой интервал — по умолчанию`() {
-        assertEquals(Parsed.Ok<Int>(null), ConsumableSettingsRules.interval("", 10_000))
-        assertEquals(Parsed.Ok<Int>(null), ConsumableSettingsRules.interval("  ", 10_000))
+    fun `пустой интервал — выключен и не возвращается к умолчанию`() {
+        val off = ConsumableSettingsRules.INTERVAL_OFF
+        assertEquals(Parsed.Ok(off), ConsumableSettingsRules.interval("", 10_000))
+        assertEquals(Parsed.Ok(off), ConsumableSettingsRules.interval("  ", 10_000))
+        assertEquals("у категории его и так нет", Parsed.Ok<Int>(null), ConsumableSettingsRules.interval("", null))
+
+        assertEquals("", ConsumableSettingsRules.intervalText(off, 10_000))
+        assertEquals(null, ConsumableSettingsRules.effectiveInterval(off, 10_000))
+        assertEquals(10_000, ConsumableSettingsRules.effectiveInterval(null, 10_000))
+        assertEquals(8_000, ConsumableSettingsRules.effectiveInterval(8_000, 10_000))
     }
 
     /** Совпавшее с умолчанием не замораживается: поменяется умолчание — поменяется и интервал */
@@ -74,6 +83,6 @@ class ConsumableSettingsRulesTest {
         assertEquals(null, ConsumableFormRules.parseInterval("0"))
         assertEquals(null, ConsumableFormRules.intervalError(""))
         assertEquals(null, ConsumableFormRules.intervalError("365"))
-        assertEquals("Введите целое число больше нуля", ConsumableFormRules.intervalError("10.000"))
+        assertEquals(UiText(R.string.error_positive_whole), ConsumableFormRules.intervalError("10.000"))
     }
 }

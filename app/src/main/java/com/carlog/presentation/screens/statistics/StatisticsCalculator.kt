@@ -39,7 +39,10 @@ data class StatisticsSource(
     val fines: List<Fine>,
     val tollPayments: List<TollPayment>,
     val oilTopUps: List<OilTopUp>,
-    val oilEnabled: Boolean
+    val oilEnabled: Boolean,
+    val wheelItems: List<WheelItem> = emptyList(),
+    /** Комплекты и отрезки — только для отчёта: что сейчас стоит на машине */
+    val wheels: WheelData = WheelData()
 )
 
 /**
@@ -53,7 +56,9 @@ data class StatisticsQuery(
     val mileageFilter: MileageFilter = MileageFilter.AllMileage,
     val excludeAccidents: Boolean = true,
     /** Язык подписей: категорий, недель, месяцев (см. [StatisticsLabels]) */
-    val locale: Locale = Locale("ru")
+    val locale: Locale = Locale("ru"),
+    /** Учёт «полного бака» в расходе — настройка статистики машины ([StatisticsSettings.fullTankTracking]) */
+    val fullTankTracking: Boolean = true
 )
 
 /**
@@ -88,7 +93,8 @@ object StatisticsCalculator {
         // отдельной категорией, фильтруются по дате и пробегу наравне с расходниками.
         // Учитываются и при выключенном учёте расхода: это реальные траты
         val consumablesWithTopUps =
-            consumables + oilTopUps.map(OilConsumptionCalculator::asCostEntry)
+            consumables + oilTopUps.map(OilConsumptionCalculator::asCostEntry) +
+                WheelRules.costEntries(source.wheelItems)
         val filteredByPeriod = FilteredData(
             breakdowns = filterByPeriod(breakdowns, startDate, endDate),
             consumables = filterByPeriod(consumablesWithTopUps, startDate, endDate),
@@ -183,7 +189,9 @@ object StatisticsCalculator {
             breakdown.id to eventSplit(breakdown, consumablesByEvent, partsById)
         }
 
-        val fuelStats = calculateFuelStatistics(filteredRefuelings, car, allPeriods, groupingType, labels)
+        val fuelStats = calculateFuelStatistics(
+            filteredRefuelings, refuelings, car, query.fullTankTracking, allPeriods, groupingType, labels
+        )
         val generalStats = calculateGeneralStatistics(
             car, filteredBreakdowns, filteredConsumables, filteredParts, eventSplits, filteredAccidents, filteredRefuelings, filteredExpenses, filteredDocuments, filteredFines, filteredTolls, allPeriods, groupingType, mileageFilter, labels
         )
@@ -194,7 +202,7 @@ object StatisticsCalculator {
                     else filteredByMileage.parts
                 )
             )
-        val consumablesStats = calculateConsumablesStatistics(filteredConsumables)
+        val consumablesStats = calculateConsumablesStatistics(filteredConsumables, breakdowns)
         val expensesStats = calculateExpensesStatistics(filteredExpenses, allPeriods, groupingType, labels)
 
         val oilStats = if (oilEnabled && car != null) {
@@ -230,7 +238,7 @@ object StatisticsCalculator {
             // Только число дня
             StatisticsGrouping.BY_DAY -> date.dayOfMonth.toString()
             StatisticsGrouping.BY_DATE -> date.format(DateTimeFormatter.ofPattern("dd.MM"))
-            StatisticsGrouping.BY_MONTH_YEAR -> "${labels.monthShort(date.month)} ${date.year % 100}"
+            StatisticsGrouping.BY_MONTH_YEAR -> "${labels.monthShort(date.month)} ${"%02d".format(date.year % 100)}"
             // «неделя 1», «неделя 2», …
             StatisticsGrouping.BY_WEEK_TWO_WEEKS,
             StatisticsGrouping.BY_WEEK_MONTH -> labels.week(index + 1)
@@ -249,9 +257,8 @@ object StatisticsCalculator {
      * Каждая точка — начало своего интервала; запись попадает в точку по [getGroupKey].
      *
      * @param earliestData дата самого раннего события — нужна для «Всего времени», где
-     * формальное начало диапазона (2000 год) дало бы сотни пустых точек. Сдвигает только
-     * помесячные графики: у недельных и блочных набор точек задан самим периодом, а сдвиг
-     * уводил недели в будущее (1.5.0).
+     * формальное начало диапазона (1900 год) дало бы сотни пустых точек. У остальных периодов
+     * начало настоящее, и пустые месяцы в нём видны нулями.
      */
     private fun generateAllPeriods(
         startDate: Long,
@@ -289,7 +296,7 @@ object StatisticsCalculator {
                 // поэтому точки должны покрывать весь диапазон. Раньше здесь жёстко брались
                 // 3 последних месяца от «сегодня», и записи из неполного первого месяца
                 // (диапазон начинается с now.minusMonths(3)) молча пропадали с графика.
-                val start = if (earliestData != null && earliestData.isAfter(rangeStart)) earliestData else rangeStart
+                val start = if (rangeStart <= StatisticsPeriodRange.ALL_TIME_START) earliestData ?: end else rangeStart
                 var current = start.withDayOfMonth(1)
                 val lastMonth = end.withDayOfMonth(1)
                 while (!current.isAfter(lastMonth)) {
@@ -464,7 +471,7 @@ object StatisticsCalculator {
         // Ремонт и выплаченная компенсация минус полученные выплаты: см. Accident.netCost.
         // Страховая закрыла ремонт — из кармана по этой аварии не ушло ничего
         val accidentsCost = accidents.sumOf { it.netCost }
-        val fuelCost = refuelings.sumOf { it.totalCost ?: 0.0 }
+        val fuelCost = refuelings.sumOf { it.spentCost }
         val expensesCost = expenses.sumOf { it.cost }
         val documentsCost = documents.sumOf { it.cost ?: 0.0 }
         // Неоплаченный штраф — ещё не трата: в счёт идёт только фактически уплаченное
@@ -493,13 +500,10 @@ object StatisticsCalculator {
             addAll(expenses.map { it.mileage })
         }
         
-        val actualMileage = if (allMileages.isNotEmpty()) {
-            val maxMileage = allMileages.maxOrNull() ?: 0
-            val minMileage = allMileages.minOrNull() ?: 0
-            maxMileage - minMileage
-        } else {
-            car.currentMileage // Fallback to total mileage if no data
-        }
+        // Записей с пробегом в выборке нет — пройденного расстояния не знаем, и цена километра
+        // не считается (0, как и при одной записи). Раньше здесь делили на весь пробег машины:
+        // за неделю с одним полисом выходило «0,125 ₽/км» от одометра в 80 000 км
+        val actualMileage = if (allMileages.isNotEmpty()) allMileages.max() - allMileages.min() else 0
         
         val costPerKm = if (actualMileage > 0) {
             costForKmCalculation / actualMileage
@@ -623,7 +627,8 @@ object StatisticsCalculator {
             averageKmPerDay = averageKmPerDay,
             averageKmPerMonth = averageKmPerMonth,
             mostExpensiveMonth = mostExpensiveMonth,
-            needsPurchaseDateInfo = car.purchaseDate == null,
+            // Без пробега покупки на срок владения делился бы весь одометр
+            needsPurchaseDateInfo = car.purchaseDate == null || car.purchaseMileage == null,
             shouldHideKmPerDay = shouldHideKmPerDay,
             costDistribution = costDistribution,
             costTrend = costTrend
@@ -723,7 +728,7 @@ object StatisticsCalculator {
         refuelings.forEach { refueling ->
             val date = DateUtils.toLocalDate(refueling.date)
             val monthKey = "${date.year}-${date.monthValue}"
-            monthlyCosts[monthKey] = (monthlyCosts[monthKey] ?: 0.0) + (refueling.totalCost ?: 0.0)
+            monthlyCosts[monthKey] = (monthlyCosts[monthKey] ?: 0.0) + refueling.spentCost
         }
         
         expenses.forEach { expense ->
@@ -750,7 +755,8 @@ object StatisticsCalculator {
             monthlyCosts[monthKey] = (monthlyCosts[monthKey] ?: 0.0) + toll.amount
         }
 
-        val maxEntry = monthlyCosts.maxByOrNull { it.value } ?: return null
+        // Записи без трат (бесплатная запчасть, неоплаченный штраф) «самого дорогого» не дают
+        val maxEntry = monthlyCosts.maxByOrNull { it.value }?.takeIf { it.value > 0.0 } ?: return null
         val dateParts = maxEntry.key.split("-")
         val year = dateParts[0].toInt()
         val month = dateParts[1].toInt()
@@ -805,7 +811,7 @@ object StatisticsCalculator {
         refuelings.forEach { refueling ->
             val date = DateUtils.toLocalDate(refueling.date)
             val groupKey = getGroupKey(date, groupingType, allPeriods)
-            periodCosts[groupKey] = (periodCosts[groupKey] ?: 0.0) + (refueling.totalCost ?: 0.0)
+            periodCosts[groupKey] = (periodCosts[groupKey] ?: 0.0) + refueling.spentCost
         }
         
         expenses.forEach { expense ->
@@ -922,7 +928,9 @@ object StatisticsCalculator {
             val typesSplit = breakdowns.fold(EventCostSplit.EMPTY) { acc, breakdown ->
                 acc + (eventSplits[breakdown.id] ?: EventCostSplit.EMPTY)
             }
-            val repairCost = typesSplit.repair
+            // Отдельная запчасть — ремонт, как и во вкладке «Общая»: без неё круг не сходился
+            // с суммой запчастей в соседней «Запчасти и работа»
+            val repairCost = typesSplit.repair + parts.sumOf { it.price }
             val serviceCost = typesSplit.scheduledService
             val modificationCost = typesSplit.modification
 
@@ -962,7 +970,10 @@ object StatisticsCalculator {
         )
     }
     
-    private fun calculateConsumablesStatistics(allConsumables: List<Consumable>): ConsumablesStatistics? {
+    private fun calculateConsumablesStatistics(
+        allConsumables: List<Consumable>,
+        breakdowns: List<Breakdown>
+    ): ConsumablesStatistics? {
         // Все расходники учитываются (включая добавленные через ТО), кроме разовых позиций
         // «Другое»: у них нет ни категории, ни интервалов — их деньги уже посчитаны в «ТО»
         val consumables = allConsumables.filter { it.category != ConsumableCategories.OTHER }
@@ -975,18 +986,36 @@ object StatisticsCalculator {
             ConsumableCategories.STANDARD_CATEGORIES.contains(consumable.category) 
         }
         
+        // Средняя — за визит, а не за позицию: масло и два фильтра в одном ТО это одна трата.
+        // Без привязки к событию визит — всё, что поставлено в один день на одном пробеге
+        val breakdownsById = breakdowns.associateBy { it.id }
+        val visits = standardConsumables.groupBy { consumable ->
+            consumable.linkedMaintenanceId?.takeIf { it in breakdownsById }
+                ?: (DateUtils.toLocalDate(consumable.installationDate) to consumable.installationMileage)
+        }
+        
         // Средняя стоимость ТО без учета работ сервисов (только запчасти)
-        val averageMaintenanceCost = if (standardConsumables.isNotEmpty()) {
-            standardConsumables.sumOf { it.cost ?: 0.0 } / standardConsumables.size
+        // Визиты, где цена не указана ни у одной позиции, в среднюю не идут: «не записано» —
+        // это не «бесплатно», и средняя занижалась
+        val pricedVisits = visits.values.count { items -> items.any { it.cost != null } }
+        val averageMaintenanceCost = if (pricedVisits > 0) {
+            standardConsumables.sumOf { it.cost ?: 0.0 } / pricedVisits
         } else 0.0
         
-        // Средняя стоимость ТО с учетом работ сервисов (запчасти + сервис)
-        val averageMaintenanceCostWithService = if (standardConsumables.isNotEmpty()) {
-            standardConsumables.sumOf { (it.cost ?: 0.0) + (it.serviceCost ?: 0.0) } / standardConsumables.size
+        // Средняя стоимость ТО с учетом работ сервисов (запчасти + сервис). Работы визита
+        // записаны в самом событии, у отдельных расходников — в них самих
+        val visitsServiceCost = visits.entries.sumOf { (visit, items) ->
+            val event = (visit as? Long)?.let { breakdownsById[it] }
+            if (event != null) event.serviceCost ?: 0.0 else items.sumOf { it.serviceCost ?: 0.0 }
+        }
+        val averageMaintenanceCostWithService = if (visits.isNotEmpty()) {
+            averageMaintenanceCost + visitsServiceCost / visits.size
         } else 0.0
         
         // Category spending
-        val categorySpending = consumables
+        // Ни одной цены — делить и рисовать нечего: карточки оставались с одним заголовком
+        val spent = if (totalCost > 0) consumables else emptyList()
+        val categorySpending = spent
             .groupBy { it.category }
             .map { (category, items) ->
                 MonthlyCostItem(
@@ -997,7 +1026,7 @@ object StatisticsCalculator {
             .sortedByDescending { it.amount }
         
         // Category distribution
-        val categoryDistribution = consumables
+        val categoryDistribution = spent
             .groupBy { it.category }
             .map { (category, items) ->
                 val amount = items.sumOf { it.cost ?: 0.0 }
@@ -1012,12 +1041,17 @@ object StatisticsCalculator {
             .sortedByDescending { it.amount }
         
         // Average per category
+        // «Колёса разные» и замена одного делят комплект на четыре записи — покупка всё равно одна
         val averagePerCategory = consumables
             .groupBy { it.category }
-            .map { (category, items) ->
+            .mapNotNull { (category, records) ->
+                val items = WheelRules.joinSplitCosts(records)
+                // Средняя — по заменам с ценой, счётчик — по всем
+                val costs = items.mapNotNull { it.cost }
+                if (costs.isEmpty()) return@mapNotNull null
                 CategoryAverageItem(
                     category = category,
-                    average = items.sumOf { it.cost ?: 0.0 } / items.size,
+                    average = costs.average(),
                     count = items.size
                 )
             }
@@ -1033,21 +1067,35 @@ object StatisticsCalculator {
         )
     }
     
-    private fun calculateFuelStatistics(refuelings: List<Refueling>, car: Car?, allPeriods: List<LocalDate>, groupingType: StatisticsGrouping, labels: StatisticsLabels): FuelStatistics? {
-        if (refuelings.isEmpty()) return null
+    private fun calculateFuelStatistics(
+        refuelings: List<Refueling>,
+        allRefuelings: List<Refueling>,
+        car: Car?,
+        fullTankTracking: Boolean,
+        allPeriods: List<LocalDate>,
+        groupingType: StatisticsGrouping,
+        labels: StatisticsLabels
+    ): FuelStatistics? {
+        // Расход считается по всей истории: пустой период его не прячет, нули — только у литров и денег
+        if (allRefuelings.isEmpty()) return null
         
         // Бензин / Газ / Дизель / Электро: все АИ — одна группа
         val refuelingsByType = refuelings.groupBy { FuelConsumptionCalculator.fuelGroup(it.fuelType) }
 
-        // Средний расход и пробег на баке — общим расчётом с экраном заправок. Точка отсчёта
-        // ограничивает только расход: литры и деньги остаются за всю историю
-        val summaries = FuelConsumptionCalculator.summarize(refuelings, car).associateBy { it.group }
-        val consumptionSince = FuelConsumptionCalculator.consumptionSince(refuelings)
+        // Средний расход и пробег на баке — тем же расчётом и по тем же заправкам, что экран
+        // заправок: по всей истории с выбранного начала расчёта, а не по периоду статистики.
+        // Раньше брались заправки периода, и за неделю-месяц в окне оказывалось 2–3 заправки:
+        // уровень в баке на концах решал всё, расход скакал и не совпадал со списком (после 1.5.0).
+        // Литры, деньги и графики — за период, как и прежде
+        val summaries = FuelConsumptionCalculator.summarize(allRefuelings, car, fullTankTracking)
+            .associateBy { it.group }
+        val consumptionSince = FuelConsumptionCalculator.consumptionSince(allRefuelings)
 
         // Calculate statistics for each fuel type
-        val fuelTypeStatistics = refuelingsByType.map { (fuelType, typeRefuelings) ->
+        val fuelTypeStatistics = summaries.keys.map { fuelType ->
+            val typeRefuelings = refuelingsByType[fuelType].orEmpty()
             // Calculate total cost for this fuel type
-            val totalCost = typeRefuelings.sumOf { it.totalCost ?: 0.0 }
+            val totalCost = typeRefuelings.sumOf { it.spentCost }
             
             // Calculate total liters for this fuel type
             val totalLiters = typeRefuelings.sumOf { it.liters }
@@ -1074,7 +1122,7 @@ object StatisticsCalculator {
         }.sortedByDescending { it.totalCost }
         
         // Calculate total fuel cost (all types)
-        val totalFuelCost = refuelings.sumOf { it.totalCost ?: 0.0 }
+        val totalFuelCost = refuelings.sumOf { it.spentCost }
         
         // Period-based fuel costs (all types combined)
         val periodFuelCosts = refuelings
@@ -1083,7 +1131,7 @@ object StatisticsCalculator {
                 getGroupKey(date, groupingType, allPeriods)
             }
             .mapValues { (_, refuelingsInGroup) ->
-                refuelingsInGroup.sumOf { it.totalCost ?: 0.0 }
+                refuelingsInGroup.sumOf { it.spentCost }
             }
         
         val monthlyFuelCosts = fillEmptyPeriods(periodFuelCosts, allPeriods, groupingType, labels)

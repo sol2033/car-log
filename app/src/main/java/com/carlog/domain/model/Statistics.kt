@@ -59,12 +59,6 @@ sealed class MileageFilter {
     object AllMileage : MileageFilter()
     object Last10k : MileageFilter()
     data class CustomRange(val fromMileage: Int, val toMileage: Int) : MileageFilter()
-    
-    fun getDisplayName(): String = when (this) {
-        is AllMileage -> "Весь пробег"
-        is Last10k -> "Последние 10 тыс. км"
-        is CustomRange -> "$fromMileage - $toMileage км"
-    }
 }
 
 
@@ -77,7 +71,7 @@ data class GeneralStatistics(
     val averageKmPerDay: Double,                // Средний пробег в день
     val averageKmPerMonth: Double,              // Средний пробег в месяц
     val mostExpensiveMonth: String?,            // Самый дорогой месяц (формат "январь 2024")
-    val needsPurchaseDateInfo: Boolean = false, // Нужно ли указать дату покупки для точного расчёта
+    val needsPurchaseDateInfo: Boolean = false, // Нет даты или пробега покупки — средний пробег не посчитать
     val shouldHideKmPerDay: Boolean = false,    // Скрыть метрику км/день (для фильтра по пробегу)
     val costDistribution: List<CostDistributionItem>, // Распределение расходов по категориям
     val costTrend: List<CostTrendItem>          // Тренд расходов по времени
@@ -195,8 +189,8 @@ data class CategoryTotalItem(
  * Статистика по расходникам
  */
 data class ConsumablesStatistics(
-    val averageMaintenanceCost: Double,         // Средняя стоимость ТО (только запчасти)
-    val averageMaintenanceCostWithService: Double, // Средняя стоимость ТО (запчасти + сервис)
+    val averageMaintenanceCost: Double,         // Средняя стоимость визита на ТО (только запчасти)
+    val averageMaintenanceCostWithService: Double, // Средняя стоимость визита на ТО (запчасти + сервис)
     val totalConsumablesCost: Double,           // Общая стоимость расходников
     val categorySpending: List<MonthlyCostItem>, // Расходы по категориям (используем MonthlyCostItem, где month = название категории)
     val categoryDistribution: List<CostDistributionItem>, // Распределение по категориям
@@ -224,5 +218,7 @@ data class CarStatistics(
     // Расход масла — за всю историю, без фильтров периода: интервал масла длиннее любого
     // периода. null — учёт выключен в настройках или моторного масла в журнале нет
     val oil: OilConsumptionSummary? = null,
-    val isEmpty: Boolean = general == null && fuel == null && repairs == null && expenses == null && consumables == null
+    val isEmpty: Boolean = general == null && fuel == null && repairs == null && expenses == null && consumables == null &&
+        // Расход масла от периода не зависит: пустой период его не прячет
+        oil == null
 )

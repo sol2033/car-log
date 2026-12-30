@@ -37,7 +37,7 @@ class DataIntegrityCheckerTest {
     private val accidentDao = mockk<AccidentDao>(relaxed = true)
     private val consumableDao = mockk<ConsumableDao>(relaxed = true)
 
-    private val checker = DataIntegrityChecker(carDao, partDao, breakdownDao, accidentDao, consumableDao)
+    private val checker = DataIntegrityChecker(carDao, partDao, breakdownDao, accidentDao, consumableDao, com.carlog.data.repository.ImmediateTransaction)
 
     private val car = Car(
         id = 1,
@@ -589,5 +589,28 @@ class DataIntegrityCheckerTest {
     }
 
     // endregion
-}
 
+    /** Регрессия BUG-006: пробег покупки больше текущего уводил «пробег с покупки» в минус */
+    @Test
+    fun `пробег покупки больше текущего не записывается`() = runTest {
+        coEvery { carDao.getCarByIdOnce(1) } returns car
+        val tooMuch = runCatching { checker.setPurchaseInfo(1, 1_000, car.currentMileage + 1) }
+        assertTrue(tooMuch.isFailure)
+        coVerify(exactly = 0) { carDao.updateCar(any()) }
+
+        checker.setPurchaseInfo(1, 1_000, car.currentMileage)
+        coVerify { carDao.updateCar(match { it.purchaseMileage == car.currentMileage && it.purchaseDate == 1_000L }) }
+    }
+
+    /** По снятой ошибочной замене (160 000) потом пересчитывается пробег машины */
+    @Test
+    fun `починка активности сообщает снятый пробег замены`() = runTest {
+        every { consumableDao.getConsumablesByCarId(1) } returns flowOf(
+            listOf(
+                consumable(1, "Масло в двигателе", isActive = false, mileage = 20_000).copy(replacementMileage = 160_000),
+                consumable(2, "Масло в двигателе", isActive = true, mileage = 16_000)
+            )
+        )
+        assertEquals(160_000, checker.repairConsumableActivity(carId = 1, category = "Масло в двигателе"))
+    }
+}

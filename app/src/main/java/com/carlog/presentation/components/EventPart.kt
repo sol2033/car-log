@@ -33,7 +33,7 @@ data class EventPart(
     val showInPartsList: Boolean = true,
     val maintenanceType: MaintenanceType = MaintenanceType.REPAIR,
     val partId: Long? = null
-)
+) : java.io.Serializable
 
 /**
  * Файлы фотографий, на которые больше никто не ссылается — их нужно удалить,

@@ -1,5 +1,7 @@
 package com.carlog.domain.model
 
+import com.carlog.util.UiText
+import com.carlog.R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -9,7 +11,7 @@ class CarFormRulesTest {
 
     @Test
     fun `у новой машины объём бака обязателен`() {
-        assertEquals("Обязательное поле", CarFormRules.volumeError("", required = true))
+        assertEquals(UiText(R.string.error_required_field), CarFormRules.volumeError("", required = true))
     }
 
     @Test

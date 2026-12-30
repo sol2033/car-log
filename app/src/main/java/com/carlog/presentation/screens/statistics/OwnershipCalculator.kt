@@ -122,9 +122,13 @@ object OwnershipCalculator {
 
         val needUpkeep = settings.isVisible(StatisticsBlock.UPKEEP) || settings.isVisible(StatisticsBlock.MARKET_VALUE)
         val upkeep = if (needUpkeep) {
+            val upkeepEntries = entries.filter { settings.includesInUpkeep(it.category) }
             upkeep(
-                total = entries.filter { settings.includesInUpkeep(it.category) }.sumOf { it.amount },
-                start = ownershipStart,
+                total = upkeepEntries.sumOf { it.amount },
+                // Траты до даты покупки (осмотр, оформление) входят в сумму — значит, и дни
+                // считаются с них. Раньше сумма их включала, а дни шли от покупки, и «в день»
+                // для недавно купленной машины выходило завышенным
+                start = listOfNotNull(ownershipStart, upkeepEntries.minOfOrNull { it.date }).min(),
                 today = today
             ).copy(excludedCategories = CostCategory.entries.filterNot(settings::includesInUpkeep))
         } else null
@@ -248,7 +252,11 @@ object OwnershipCalculator {
             val isPartial = nextStart.isAfter(today)
             val endBoundary = if (isPartial) today else nextStart
             val cost = entries
-                .filter { it.category.isRunningCost && !it.date.isBefore(yearStart) && it.date.isBefore(nextStart) }
+                .filter { entry ->
+                    // Траты до покупки (осмотр, оформление) — в первом году, как и в «Содержании»
+                    entry.category.isRunningCost && entry.date.isBefore(nextStart) &&
+                        (number == 0 || !entry.date.isBefore(yearStart))
+                }
                 .sumOf { it.amount }
             val km = ((CostLedger.mileageAt(mileagePoints, endBoundary) ?: 0) -
                 (CostLedger.mileageAt(mileagePoints, yearStart) ?: 0)).coerceAtLeast(0)

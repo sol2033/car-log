@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -23,13 +24,16 @@ import com.carlog.data.repository.ImmediateTransaction
 import com.carlog.data.repository.NameSuggestionRepository
 import com.carlog.data.repository.PartRepository
 import com.carlog.domain.model.Car
+import com.carlog.domain.model.MaintenanceType
 import com.carlog.presentation.screens.breakdowns.AddBreakdownScreen
 import com.carlog.presentation.screens.breakdowns.AddBreakdownViewModel
+import com.carlog.presentation.screens.breakdowns.TemporaryConsumable
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.flowOf
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -63,14 +67,14 @@ class AddBreakdownFormTest {
 
     private var closed = false
 
-    private fun open() {
+    private fun open(): AddBreakdownViewModel {
         every { carRepository.getCarById(1) } returns flowOf(car)
         coEvery { carRepository.getCarByIdOnce(1) } returns car
         every { consumableRepository.getConsumablesByCarId(1) } returns flowOf(emptyList())
         coEvery { breakdownRepository.insertBreakdown(any()) } returns 42
         val viewModel = AddBreakdownViewModel(
             breakdownRepository, carRepository, mockk<PartRepository>(relaxed = true), consumableRepository,
-            mockk<ConsumablePreferences>(relaxed = true) { every { selectedCategories } returns flowOf(emptySet()) },
+            mockk<ConsumablePreferences>(relaxed = true) { every { selectedCategories(any()) } returns flowOf(emptySet()) },
             mockk<AppPreferences>(relaxed = true) { every { oilConsumptionEnabled } returns flowOf(true) },
             mockk<DataChangeNotifier>(relaxed = true),
             mockk<NameSuggestionRepository>(relaxed = true) {
@@ -81,6 +85,7 @@ class AddBreakdownFormTest {
         )
         composeRule.setContent { AddBreakdownScreen(onNavigateBack = { closed = true }, viewModel = viewModel) }
         composeRule.waitForIdle()
+        return viewModel
     }
 
     private fun save() {
@@ -97,6 +102,52 @@ class AddBreakdownFormTest {
         composeRule.onNodeWithText(text(R.string.form_has_errors)).performScrollTo().assertIsDisplayed()
         coVerify(exactly = 0) { breakdownRepository.insertBreakdown(any()) }
         assertTrue(!closed)
+    }
+
+    /** BUG-263: поле с ошибкой оставалось за экраном, форма уезжала к общей строке внизу */
+    @Test
+    fun `пустая форма прокручивается к первому полю с ошибкой`() {
+        open()
+        composeRule.onNodeWithText(text(R.string.parts_cost)).performScrollTo()
+
+        save()
+        composeRule.waitForIdle()
+
+        composeRule.onAllNodesWithText(text(R.string.error_required_field), useUnmergedTree = true)[0].assertIsDisplayed()
+    }
+
+    /** BUG-274: нажимался только сам квадратик, надпись рядом — нет */
+    @Test
+    fun `галочка и переключатель нажимаются по надписи`() {
+        val viewModel = open()
+        composeRule.onNodeWithText(text(R.string.specific_parts_list)).performScrollTo().performClick()
+        composeRule.onNodeWithText(text(R.string.service_maintenance)).performScrollTo().performClick()
+        composeRule.runOnIdle {
+            assertEquals(false, viewModel.state.value.useGeneralPartsCost)
+            assertEquals(true, viewModel.state.value.isServiceMaintenance)
+        }
+    }
+
+    @Test
+    fun `под общей суммой запчастей рядом с расходником есть «Тип работы»`() {
+        val viewModel = open()
+        composeRule.runOnIdle {
+            viewModel.addTemporaryConsumable(
+                TemporaryConsumable(
+                    category = "Масло в двигателе", manufacturer = null, articleNumber = null, cost = 3_000.0,
+                    isInstalledAtService = false, serviceCost = null, volume = null,
+                    replacementIntervalMileage = null, replacementIntervalDays = null, notes = null
+                )
+            )
+        }
+        composeRule.onNodeWithText(text(R.string.event_part_type)).assertDoesNotExist()
+
+        composeRule.onNodeWithText(text(R.string.parts_cost)).performScrollTo().performTextInput("20000")
+        composeRule.onNodeWithText(text(R.string.event_part_type)).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText(text(R.string.maintenance_type_modification)).performScrollTo().performClick()
+        composeRule.runOnIdle {
+            assertEquals(MaintenanceType.MODIFICATION, viewModel.state.value.generalPartsType)
+        }
     }
 
     @Test

@@ -1,5 +1,9 @@
 package com.carlog.presentation.screens.breakdowns
 
+import com.carlog.util.FormEdits
+import com.carlog.util.existingFiles
+import com.carlog.util.restoredDraft
+import com.carlog.util.keepDraft
 import com.carlog.data.local.DbTransaction
 import com.carlog.util.moneyInputError
 import androidx.lifecycle.SavedStateHandle
@@ -19,18 +23,22 @@ import com.carlog.domain.model.Consumable
 import com.carlog.domain.model.ConsumableChainRepair
 import com.carlog.domain.model.ConsumableCategories
 import com.carlog.domain.model.ConsumableFormRules
+import com.carlog.domain.model.ConsumableSettingsRules
 import com.carlog.domain.model.OilConsumptionCalculator
 import com.carlog.domain.model.OilLevelDropInput
 import com.carlog.presentation.screens.consumables.OilLevelQuestion
+import com.carlog.presentation.screens.consumables.RemovedLaterQuestion
 import com.carlog.domain.model.EventComposition
 import com.carlog.domain.model.MaintenanceType
 import com.carlog.domain.model.Part
+import com.carlog.domain.model.PartBreakSplit
 import com.carlog.domain.model.WorkItem
 import com.carlog.domain.model.totalCost
 import com.carlog.presentation.components.EventPart
 import com.carlog.presentation.components.orphanPhotosToDelete
 import com.carlog.presentation.components.referencedEventPhotos
 import com.carlog.util.FileHelper
+import com.carlog.util.FormSave
 import com.carlog.util.toDecimalOrNull
 import com.carlog.util.toMileageOrNull
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -38,6 +46,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
@@ -45,6 +54,10 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import com.carlog.R
+import com.carlog.util.UiText
+import com.carlog.util.UserMessageException
+import com.carlog.util.toUiText
 
 /**
  * Расходник в форме обслуживания.
@@ -68,9 +81,12 @@ data class TemporaryConsumable(
     val replacementIntervalDays: Int?,
     val notes: String?,
     val quantity: Int = 1,
+    val additiveName: String? = null,
+    // Уже внутри cost
+    val additiveCost: Double? = null,
     /** id уже сохранённой записи; null — расходник добавлен в этот заход */
     val consumableId: Long? = null
-) {
+) : java.io.Serializable {
     fun toConsumable(
         carId: Long,
         installationMileage: Int,
@@ -97,6 +113,8 @@ data class TemporaryConsumable(
             isActive = true,
             notes = notes,
             quantity = quantity,
+            additiveName = additiveName,
+            additiveCost = additiveCost,
             createdAt = System.currentTimeMillis(),
             updatedAt = System.currentTimeMillis()
         )
@@ -117,6 +135,8 @@ private fun Consumable.toTemporary() = TemporaryConsumable(
     replacementIntervalDays = replacementIntervalDays,
     notes = notes,
     quantity = quantity,
+    additiveName = additiveName,
+    additiveCost = additiveCost,
     consumableId = id
 )
 
@@ -149,6 +169,12 @@ data class AddBreakdownState(
     val useGeneralPartsCost: Boolean = true,
     val partsCost: String = "",
     val addedParts: List<EventPart> = emptyList(),
+    /**
+     * Запчасти события, которых нет в списке: сохранённая стоимость сверх его позиций. Остаётся,
+     * когда запчасть удалили в модуле «Запчасти» — стоимость события при этом не меняется, и
+     * правка названия не должна молча её уменьшать. Убирает эту сумму только пользователь.
+     */
+    val unlistedPartsCost: Double = 0.0,
     val temporaryConsumables: List<TemporaryConsumable> = emptyList(),
     val serviceCost: String = "",
     // Работы сервиса списком: false — стоимость работ введена одной суммой
@@ -171,32 +197,34 @@ data class AddBreakdownState(
     // Все вложения, прошедшие через экран (для чистки файлов-сирот)
     val touchedPhotos: Set<String> = emptySet(),
 
-    val maintenanceTypeError: String? = null,
-    val titleError: String? = null,
-    val descriptionError: String? = null,
-    val breakdownMileageError: String? = null,
-    val partsCostError: String? = null,
+    val maintenanceTypeError: UiText? = null,
+    val titleError: UiText? = null,
+    val descriptionError: UiText? = null,
+    val breakdownMileageError: UiText? = null,
+    val partsCostError: UiText? = null,
     // Общая стоимость работ: неразобранный ввод раньше молча сохранялся как «не указано»
-    val serviceCostError: String? = null,
-    val consumablesError: String? = null,
+    val serviceCostError: UiText? = null,
+    val consumablesError: UiText? = null,
     
     val isLoading: Boolean = false,
     val isSaving: Boolean = false,
     val isSaved: Boolean = false,
     // Новое масло в ТО закрывает старое: ждём ответа об уровне старого (§4.4.1)
     val oilLevelQuestion: OilLevelQuestion? = null,
-    val error: String? = null
-) {
+    // Прошлый расходник снят позже этого ТО: ждём ответа, стоит ли новый сейчас (§4.4)
+    val removedLaterQuestion: RemovedLaterQuestion? = null,
+    val error: UiText? = null
+) : java.io.Serializable {
     /** Стоимость расходников события — это его ТО-часть */
     val consumablesCost: Double
         get() = temporaryConsumables.sumOf { it.cost ?: 0.0 }
 
-    /** Стоимость запчастей: списком — сумма позиций, иначе введённая общая сумма */
+    /** Стоимость запчастей: списком — сумма позиций и [unlistedPartsCost], иначе введённая общая сумма */
     val partsListCost: Double
         get() = if (useGeneralPartsCost) {
             partsCost.toDecimalOrNull() ?: 0.0
         } else {
-            addedParts.sumOf { it.price }
+            addedParts.sumOf { it.price } + unlistedPartsCost
         }
 
     /**
@@ -218,8 +246,20 @@ data class AddBreakdownState(
         get() = EventComposition.typesOf(
             fallbackType = maintenanceType,
             hasConsumables = temporaryConsumables.isNotEmpty(),
-            partTypes = if (useGeneralPartsCost) emptyList() else addedParts.map { it.maintenanceType }
+            partTypes = if (useGeneralPartsCost) emptyList() else addedParts.map { it.maintenanceType },
+            unlistedCost = if (useGeneralPartsCost) partsListCost else 0.0
         )
+
+    /**
+     * Тип запчастей, введённых общей суммой рядом с расходниками; null — спрашивать не о чем.
+     * Выбор типа события к этому времени скрыт, и сумма молча уходила в «Ремонты».
+     */
+    val generalPartsType: MaintenanceType?
+        get() = if (useGeneralPartsCost && temporaryConsumables.isNotEmpty() && partsListCost > 0) {
+            maintenanceType ?: MaintenanceType.REPAIR
+        } else {
+            null
+        }
 
     /**
      * Стоимость работ: в режиме списка её источник — сами работы, а не поле ввода.
@@ -227,9 +267,14 @@ data class AddBreakdownState(
      * В режиме общей суммы поведение ровно прежнее — введённое значение сохраняется как есть,
      * даже если галочка «в сервисе» снята. Иначе редактирование старой записи, у которой
      * стоимость работ проставлена без этой галочки, молча обнулило бы её стоимость.
+     *
+     * Гарантийный ремонт — другое дело: форма вместо суммы пишет «ремонт по гарантии», работ
+     * к оплате нет (§4.2). Набранное до галочки остаётся в форме, но не сохраняется.
      */
     val calculatedServiceCost: Double?
-        get() = if (!useGeneralServiceCost) {
+        get() = if (isWarrantyRepair) {
+            null
+        } else if (!useGeneralServiceCost) {
             workItems.totalCost()
         } else {
             serviceCost.toDecimalOrNull()
@@ -269,6 +314,9 @@ class AddBreakdownViewModel @Inject constructor(
 
     // Ответ об уровне закрываемого моторного масла: id этого масла и сам ответ
     private var oilLevelAnswer: Pair<Long, OilLevelDropInput>? = null
+
+    // Ответ «стоит сейчас / уже снят»: к какому вопросу относится и сам ответ
+    private var removedLaterAnswer: Pair<Pair<Set<Long>, Int>, Boolean>? = null
     val state: StateFlow<AddBreakdownState> = _state.asStateFlow()
 
     /** Подсказки к полю «Название сервиса» — сервисы из прошлых записей, см. [NameSuggestionRepository] */
@@ -282,18 +330,33 @@ class AddBreakdownViewModel @Inject constructor(
     private val _consumableDefaults = MutableStateFlow<ConsumableDefaults?>(null)
     val consumableDefaults: StateFlow<ConsumableDefaults?> = _consumableDefaults.asStateFlow()
     
+    /** Есть ли что терять при выходе из формы */
+    val edits: FormEdits
+
     init {
         val carId = savedStateHandle.get<Long>("carId") ?: 0L
         val breakdownId = savedStateHandle.get<Long>("breakdownId")
         
         _state.value = _state.value.copy(carId = carId)
         
-        loadAvailableCategories()
+        loadAvailableCategories(carId)
+
+        val editedId = breakdownId?.takeIf { it != -1L }
+        val draft = savedStateHandle.restoredDraft<AddBreakdownState>()
+        edits = savedStateHandle.keepDraft(::typedIn) {
+            _state.value.takeIf { !it.isSaving && !it.isSaved && it.breakdownId == editedId }
+                ?.copy(isLoading = false, oilLevelQuestion = null, removedLaterQuestion = null, error = null)
+        }
         
         // Пробег машины подставляем ТОЛЬКО для новой записи: у существующей он свой,
         // а обе загрузки асинхронные — раньше подстановка могла выиграть гонку и затереть
         // загруженный пробег текущим пробегом машины (при сохранении он уезжал в запчасти)
-        if (breakdownId != null && breakdownId != -1L) {
+        if (draft != null) {
+            _state.value = draft.copy(
+                photosPaths = draft.photosPaths.existingFiles(draft.originalPhotos),
+                addedParts = draft.addedParts.map { it.copy(photosPaths = it.photosPaths.existingFiles(draft.originalPhotos)) }
+            )
+        } else if (breakdownId != null && breakdownId != -1L) {
             loadBreakdown(breakdownId)
         } else {
             viewModelScope.launch {
@@ -307,15 +370,16 @@ class AddBreakdownViewModel @Inject constructor(
         }
     }
     
-    private fun loadAvailableCategories() {
+    private fun loadAvailableCategories(carId: Long) {
         viewModelScope.launch {
-            consumablePreferences.selectedCategories.collect { selected ->
+            combine(
+                carRepository.getCarById(carId), consumablePreferences.selectedCategories(carId)
+            ) { car, selected -> ConsumableCategories.availableFor(car, selected) }.collect { categories ->
                 // Единый источник категорий — ConsumableCategories: стандартные + включённые
                 // пользователем дополнительные (ранее здесь был расходившийся со справочником
                 // захардкоженный список, из-за чего расходники ТО могли попадать в категории,
                 // которых нет на экране расходников)
-                _availableCategories.value =
-                    (ConsumableCategories.STANDARD_CATEGORIES + selected).distinct()
+                _availableCategories.value = categories
             }
         }
     }
@@ -341,6 +405,9 @@ class AddBreakdownViewModel @Inject constructor(
                         partRepository.getPartById(partId).firstOrNull()
                     }
 
+                    val unlisted = breakdown.partsCost - linkedConsumables.sumOf { it.cost ?: 0.0 } -
+                        linkedParts.sumOf { it.price }
+
                     _state.value = AddBreakdownState(
                         carId = breakdown.carId,
                         breakdownId = breakdown.id,
@@ -359,6 +426,8 @@ class AddBreakdownViewModel @Inject constructor(
                             breakdown.partsCost - linkedConsumables.sumOf { it.cost ?: 0.0 }
                         ),
                         useGeneralPartsCost = !BreakdownFormRules.usesPartsList(linkedParts),
+                        // Меньше полкопейки — хвост вычитания, а не деньги
+                        unlistedPartsCost = unlisted.takeIf { linkedParts.isNotEmpty() && it >= 0.005 } ?: 0.0,
                         addedParts = linkedParts.map { part ->
                             EventPart(
                                 name = part.name,
@@ -391,13 +460,13 @@ class AddBreakdownViewModel @Inject constructor(
                 } else {
                     _state.value = _state.value.copy(
                         isLoading = false,
-                        error = "Поломка не найдена"
+                        error = UiText(R.string.error_breakdown_not_found)
                     )
                 }
             } catch (e: Exception) {
                 _state.value = _state.value.copy(
                     isLoading = false,
-                    error = e.message
+                    error = e.toUiText(R.string.error_loading)
                 )
             }
         }
@@ -449,25 +518,33 @@ class AddBreakdownViewModel @Inject constructor(
     }
     
     fun toggleUseGeneralServiceCost(useGeneral: Boolean) {
-        _state.value = _state.value.copy(useGeneralServiceCost = useGeneral)
+        _state.value = _state.value.copy(useGeneralServiceCost = useGeneral, serviceCostError = null)
     }
 
     fun addWorkItem(item: WorkItem) {
-        _state.value = _state.value.copy(workItems = _state.value.workItems + item)
+        _state.value = _state.value.copy(workItems = _state.value.workItems + item, serviceCostError = null)
     }
 
     fun updateWorkItem(index: Int, item: WorkItem) {
         val items = _state.value.workItems.toMutableList()
         if (index !in items.indices) return
         items[index] = item
-        _state.value = _state.value.copy(workItems = items)
+        _state.value = _state.value.withWorkItems(items)
     }
+
+    /** Общая сумма под списком — та же: иначе, удалив позицию и перейдя на «общую», сохраняли её цену */
+    private fun AddBreakdownState.withWorkItems(items: List<WorkItem>) =
+        copy(workItems = items, serviceCost = formatResidualPartsCost(items.totalCost()))
+
+    /** То же для запчастей; сумма «не из списка» остаётся */
+    private fun AddBreakdownState.withParts(parts: List<EventPart>) =
+        copy(addedParts = parts, partsCost = formatResidualPartsCost(parts.sumOf { it.price } + unlistedPartsCost))
 
     fun removeWorkItem(index: Int) {
         val items = _state.value.workItems.toMutableList()
         if (index !in items.indices) return
         items.removeAt(index)
-        _state.value = _state.value.copy(workItems = items)
+        _state.value = _state.value.withWorkItems(items)
     }
 
     fun updateServiceCost(cost: String) {
@@ -499,15 +576,30 @@ class AddBreakdownViewModel @Inject constructor(
     }
     
     fun toggleWarrantyRepair(isWarranty: Boolean) {
-        _state.value = _state.value.copy(isWarrantyRepair = isWarranty)
+        _state.value = _state.value.copy(isWarrantyRepair = isWarranty, serviceCostError = null)
     }
     
     fun toggleServiceMaintenance(isService: Boolean) {
-        _state.value = _state.value.copy(isServiceMaintenance = isService)
+        // Снятая галочка раньше только прятала поле: сумма шла в расходы, а опечатка в ней молча
+        // не давала сохранить. Старые записи с суммой без галочки это не задевает — у них её
+        // никто не снимал. Название и адрес сервиса прятались так же, и запись без сервиса
+        // показывала его в списке и в отчёте
+        _state.value = if (isService) {
+            _state.value.copy(isServiceMaintenance = true)
+        } else {
+            _state.value.copy(
+                isServiceMaintenance = false,
+                serviceCost = "",
+                workItems = emptyList(),
+                serviceName = "",
+                serviceAddress = "",
+                serviceCostError = null
+            )
+        }
     }
     
     fun toggleUseGeneralPartsCost(useGeneral: Boolean) {
-        _state.value = _state.value.copy(useGeneralPartsCost = useGeneral)
+        _state.value = _state.value.copy(useGeneralPartsCost = useGeneral, partsCostError = null)
     }
     
     // Добавить временный расходник (из callback после AddConsumableScreen)
@@ -516,7 +608,7 @@ class AddBreakdownViewModel @Inject constructor(
         val existingCategories = _state.value.temporaryConsumables.map { it.category }
         if (ConsumableFormRules.isDuplicateCategory(existingCategories, consumable.category)) {
             _state.value = _state.value.copy(
-                consumablesError = "Расходник категории '${consumable.category}' уже добавлен"
+                consumablesError = UiText(R.string.error_consumable_duplicate, consumable.category)
             )
             return false
         }
@@ -538,7 +630,7 @@ class AddBreakdownViewModel @Inject constructor(
         val otherCategories = currentConsumables.filterIndexed { i, _ -> i != index }.map { it.category }
         if (ConsumableFormRules.isDuplicateCategory(otherCategories, consumable.category)) {
             _state.value = _state.value.copy(
-                consumablesError = "Расходник категории '${consumable.category}' уже добавлен"
+                consumablesError = UiText(R.string.error_consumable_duplicate, consumable.category)
             )
             return false
         }
@@ -573,26 +665,28 @@ class AddBreakdownViewModel @Inject constructor(
     fun addPart(part: EventPart) {
         _state.value = _state.value.copy(
             addedParts = _state.value.addedParts + part,
+            partsCostError = null,
             touchedPhotos = _state.value.touchedPhotos + part.photosPaths
         )
+    }
+
+    /** Пользователь убрал из стоимости запчасти, которых нет в списке */
+    fun removeUnlistedPartsCost() {
+        _state.value = _state.value.copy(unlistedPartsCost = 0.0)
     }
 
     fun updatePart(index: Int, part: EventPart) {
         val parts = _state.value.addedParts
         if (index !in parts.indices) return
-        _state.value = _state.value.copy(
-            addedParts = parts.toMutableList().apply { set(index, part) },
-            touchedPhotos = _state.value.touchedPhotos + part.photosPaths
-        )
+        _state.value = _state.value.withParts(parts.toMutableList().apply { set(index, part) })
+            .copy(touchedPhotos = _state.value.touchedPhotos + part.photosPaths)
     }
 
     fun removePart(index: Int) {
         val parts = _state.value.addedParts
         if (index !in parts.indices) return
         // Файлы удалённой позиции подчистятся при сохранении или уходе с экрана
-        _state.value = _state.value.copy(
-            addedParts = parts.toMutableList().apply { removeAt(index) }
-        )
+        _state.value = _state.value.withParts(parts.toMutableList().apply { removeAt(index) })
     }
 
     /** Вложение обслуживания: файл уже в хранилище, поэтому попадает в «затронутые» */
@@ -616,7 +710,10 @@ class AddBreakdownViewModel @Inject constructor(
         )
     }
 
-    override fun onCleared() {
+    /** Сохранение доводится до конца и после ухода с экрана — см. [FormSave] */
+    private val formSave = FormSave { deleteUnsavedFiles() }
+
+    private fun deleteUnsavedFiles() {
         // Ушли, не сохранив: выбранные в этот заход файлы никому не принадлежат
         val current = _state.value
         if (!current.isSaved) {
@@ -624,6 +721,10 @@ class AddBreakdownViewModel @Inject constructor(
                 orphanPhotosToDelete(current.touchedPhotos, current.originalPhotos)
             )
         }
+    }
+
+    override fun onCleared() {
+        formSave.onCleared()
         super.onCleared()
     }
     
@@ -642,10 +743,13 @@ class AddBreakdownViewModel @Inject constructor(
                 _consumableDefaults.value = ConsumableDefaults(category, null, null, null)
                 return@launch
             }
-            val intervalMileage = consumablePreferences.getIntervalMileage(category).firstOrNull()
-                ?: ConsumableCategories.DEFAULT_INTERVALS[category]?.first
-            val intervalDays = consumablePreferences.getIntervalDays(category).firstOrNull()
-                ?: ConsumableCategories.DEFAULT_INTERVALS[category]?.second
+            val defaults = ConsumableCategories.DEFAULT_INTERVALS[category]
+            val intervalMileage = ConsumableSettingsRules.effectiveInterval(
+                consumablePreferences.getIntervalMileage(category).firstOrNull(), defaults?.first
+            )
+            val intervalDays = ConsumableSettingsRules.effectiveInterval(
+                consumablePreferences.getIntervalDays(category).firstOrNull(), defaults?.second
+            )
             // Объём — из прошлой карточки той же категории этой машины, затем из настроек
             val volume = ConsumableFormRules.defaultVolume(
                 category = category,
@@ -662,7 +766,11 @@ class AddBreakdownViewModel @Inject constructor(
      * Моторное масло, которое закроет сохранение ТО: только если в ТО добавлено новое масло,
      * а план вставки помечает прежнее заменённым. Уже сохранённые позиции ничего не закрывают.
      */
-    private suspend fun findClosedEngineOil(state: AddBreakdownState, breakdownMileage: Int): Consumable? {
+    private suspend fun findClosedEngineOil(
+        state: AddBreakdownState,
+        breakdownMileage: Int,
+        currentCategories: Set<String>
+    ): Consumable? {
         val hasNewOil = state.temporaryConsumables.any {
             it.consumableId == null && it.category == OilConsumptionCalculator.ENGINE_OIL
         }
@@ -671,9 +779,42 @@ class AddBreakdownViewModel @Inject constructor(
             sameCategory = chainWithoutRemoved(state, OilConsumptionCalculator.ENGINE_OIL),
             category = OilConsumptionCalculator.ENGINE_OIL,
             installationMileage = breakdownMileage,
-            installationDate = state.breakdownDate
+            installationDate = state.breakdownDate,
+            isCurrent = OilConsumptionCalculator.ENGINE_OIL in currentCategories
         )
-        return OilConsumptionCalculator.oilClosedBy(plan.replaced)
+        return OilConsumptionCalculator.oilClosedBy(plan.closedNow)
+    }
+
+    /**
+     * Новые позиции, про которые по данным не понять, стоят ли они сейчас: последний расходник
+     * категории снят позже этого ТО (`ConsumableChainRepair.removedLater`).
+     */
+    private suspend fun findRemovedLater(state: AddBreakdownState, breakdownMileage: Int): List<Consumable> =
+        state.temporaryConsumables.filter { it.consumableId == null }.mapNotNull {
+            ConsumableChainRepair.removedLater(
+                chainWithoutRemoved(state, it.category), it.category, breakdownMileage, state.breakdownDate
+            )
+        }
+
+    /** Категории, чью текущую позицию убрали из этого же ТО: новая встаёт на её место, спрашивать незачем */
+    private suspend fun replacedInFormCategories(state: AddBreakdownState): Set<String> {
+        val removed = removedConsumableIds(state)
+        if (removed.isEmpty()) return emptySet()
+        return consumableRepository.getConsumablesByCarId(state.carId).firstOrNull().orEmpty()
+            .filter { it.id in removed && it.isActive }.map { it.category }.toSet()
+    }
+
+    /** Ответ, стоят ли новые расходники сейчас: запоминаем и сохраняем ТО заново */
+    fun answerRemovedLater(isCurrent: Boolean) {
+        val question = _state.value.removedLaterQuestion ?: return
+        removedLaterAnswer = question.key to isCurrent
+        _state.value = _state.value.copy(removedLaterQuestion = null)
+        saveBreakdown()
+    }
+
+    /** Отмена — форма остаётся открытой, ничего не сохранено */
+    fun dismissRemovedLaterQuestion() {
+        _state.value = _state.value.copy(removedLaterQuestion = null)
     }
 
     /**
@@ -720,23 +861,23 @@ class AddBreakdownViewModel @Inject constructor(
         // ни списка запчастей. Как только появилась первая позиция, тип считается сам
         val maintenanceTypeError =
             if (!currentState.hasTypedPositions && currentState.maintenanceType == null) {
-                "Выберите тип обслуживания"
+                UiText(R.string.error_pick_service_type)
             } else {
                 null
             }
-        val titleError = if (currentState.title.isBlank()) "Обязательное поле" else null
-        val descriptionError = if (currentState.description.isBlank()) "Обязательное поле" else null
+        val titleError = if (currentState.title.isBlank()) UiText(R.string.error_required_field) else null
+        val descriptionError = if (currentState.description.isBlank()) UiText(R.string.error_required_field) else null
         val breakdownMileageError = BreakdownFormRules.mileageError(currentState.breakdownMileage)
 
         // Правило «для ТО обязателен минимум 1 расходник» больше не нужно: ТО — это и есть
         // наличие расходников. Событие без расходников просто не будет считаться ТО
-        val consumablesError: String? = null
+        val consumablesError: UiText? = null
         
         // В режиме списка список не должен быть пустым — иначе непонятно, зачем режим включён.
         // Общая сумма необязательна: у события с расходниками или из одних работ запчастей нет
         val partsCostError =
             if (!currentState.useGeneralPartsCost && currentState.addedParts.isEmpty()) {
-                "Добавьте хотя бы одну запчасть"
+                UiText(R.string.error_add_part)
             } else if (currentState.useGeneralPartsCost) {
                 // Общая сумма необязательна, но введённый мусор молча не теряем
                 moneyInputError(currentState.partsCost)
@@ -744,7 +885,15 @@ class AddBreakdownViewModel @Inject constructor(
                 null
             }
         val serviceCostError =
-            if (currentState.useGeneralServiceCost) moneyInputError(currentState.serviceCost) else null
+            if (currentState.isWarrantyRepair) {
+                null
+            } else if (currentState.useGeneralServiceCost) {
+                moneyInputError(currentState.serviceCost)
+            } else if (currentState.isServiceMaintenance && currentState.workItems.isEmpty()) {
+                // Как и список запчастей: пустой список работ молча сохранялся нулём, а набранная
+                // до переключения общая сумма пропадала
+                UiText(R.string.error_add_work)
+            } else null
         
         if (maintenanceTypeError != null || titleError != null || descriptionError != null ||
             breakdownMileageError != null || partsCostError != null || consumablesError != null ||
@@ -763,14 +912,27 @@ class AddBreakdownViewModel @Inject constructor(
         
         // Флаг ставится до запуска корутины: внутри неё он появлялся бы с задержкой диспетчера
         _state.value = currentState.copy(isSaving = true, error = null)
-        viewModelScope.launch {
+        formSave.launch(viewModelScope) {
             try {
                 val currentTime = System.currentTimeMillis()
                 val breakdownMileage = currentState.breakdownMileage.toMileageOrNull() ?: 0
 
+                // Прошлый расходник снят позже этого ТО — стоит ли новый сейчас, знает только человек
+                val replacedInForm = replacedInFormCategories(currentState)
+                val removedLater = findRemovedLater(currentState, breakdownMileage)
+                    .filterNot { it.category in replacedInForm }
+                val question = removedLater.takeIf { it.isNotEmpty() }?.let { RemovedLaterQuestion(it, breakdownMileage) }
+                val isCurrent = removedLaterAnswer?.takeIf { it.first == question?.key }?.second
+                if (question != null && isCurrent == null) {
+                    _state.value = _state.value.copy(isSaving = false, removedLaterQuestion = question)
+                    return@launch
+                }
+                val currentCategories = replacedInForm +
+                    (if (isCurrent == true) removedLater.map { it.category } else emptyList())
+
                 // Новое моторное масло в ТО закрывает старое — уровень старого спрашиваем
                 // до любых записей в базу, так же как при замене с экрана масла
-                val closedOil = findClosedEngineOil(currentState, breakdownMileage)
+                val closedOil = findClosedEngineOil(currentState, breakdownMileage, currentCategories)
                 val oilAnswer = oilLevelAnswer?.takeIf { it.first == closedOil?.id }?.second
                 if (closedOil != null && oilAnswer == null &&
                     appPreferences.oilConsumptionEnabled.first()
@@ -792,7 +954,7 @@ class AddBreakdownViewModel @Inject constructor(
                 // В режиме списка стоимость работ — это их сумма; так «Услуги сервисов»
                 // в статистике продолжают считаться по serviceCost и задвоиться не могут
                 val serviceCost = currentState.calculatedServiceCost
-                val workItems = if (!currentState.useGeneralServiceCost) {
+                val workItems = if (!currentState.useGeneralServiceCost && !currentState.isWarrantyRepair) {
                     currentState.workItems.ifEmpty { null }
                 } else {
                     null
@@ -807,6 +969,8 @@ class AddBreakdownViewModel @Inject constructor(
                     // До 1.2.4 сюда попадало только создание нового ТО — расходники готового
                     // не редактировались вовсе (кнопка добавления была отключена)
                     val linkedConsumableIds = mutableListOf<Long>()
+                    // Пробеги удалённых позиций: на них мог держаться пробег машины
+                    val removedMileages = mutableListOf<Int>()
                     if (currentState.temporaryConsumables.isNotEmpty() ||
                         currentState.originalConsumableIds.isNotEmpty()
                     ) {
@@ -829,6 +993,8 @@ class AddBreakdownViewModel @Inject constructor(
                                     isInstalledAtService = tempConsumable.isInstalledAtService,
                                     serviceCost = tempConsumable.serviceCost,
                                     volume = tempConsumable.volume,
+                                    additiveName = tempConsumable.additiveName,
+                                    additiveCost = tempConsumable.additiveCost,
                                     replacementIntervalMileage = tempConsumable.replacementIntervalMileage,
                                     replacementIntervalDays = tempConsumable.replacementIntervalDays,
                                     notes = tempConsumable.notes,
@@ -843,23 +1009,22 @@ class AddBreakdownViewModel @Inject constructor(
                                         ?: existing.linkedMaintenanceId,
                                     updatedAt = currentTime
                                 )
-                                consumableRepository.updateConsumable(updated)
-
-                                // Дату ТО исправили — у предшественника едет дата замены,
-                                // иначе связь «кто кого заменил» рвётся
-                                if (existing.installationDate != updated.installationDate ||
-                                    existing.installationMileage != updated.installationMileage
-                                ) {
-                                    ConsumableChainRepair.predecessorToShift(carConsumables, existing)
-                                        ?.let { predecessor ->
-                                            consumableRepository.updateConsumable(
-                                                predecessor.copy(
-                                                    replacementDate = updated.installationDate,
-                                                    replacementMileage = updated.installationMileage,
-                                                    updatedAt = currentTime
-                                                )
-                                            )
-                                        }
+                                // Дату или пробег ТО исправили — вместе с записью едут соседи по
+                                // цепочке замен; правила те же, что в форме самого расходника
+                                val changed = ConsumableChainRepair
+                                    .editPlan(carConsumables, existing, updated, currentTime)
+                                val moved = existing.installationMileage != updated.installationMileage ||
+                                    existing.installationDate != updated.installationDate
+                                if (moved && ConsumableChainRepair.isReplacedBeforeInstalled(changed.first())) {
+                                    throw UserMessageException(UiText(R.string.error_consumable_installed_after_replaced))
+                                }
+                                if (moved && ConsumableChainRepair.editContradictsDates(carConsumables, existing, updated)) {
+                                    throw UserMessageException(UiText(R.string.error_consumable_dates_contradict))
+                                }
+                                changed.forEach { consumableRepository.updateConsumable(it) }
+                                // Позиция могла держать пробег машины — его пересчитают ниже
+                                if (existing.installationMileage > breakdownMileage) {
+                                    removedMileages += existing.installationMileage
                                 }
 
                                 linkedConsumableIds.add(existing.id)
@@ -872,8 +1037,24 @@ class AddBreakdownViewModel @Inject constructor(
                                     sameCategory = chainWithoutRemoved(currentState, tempConsumable.category),
                                     category = tempConsumable.category,
                                     installationMileage = breakdownMileage,
-                                    installationDate = currentState.breakdownDate
-                                )
+                                    installationDate = currentState.breakdownDate,
+                                    isCurrent = tempConsumable.category in currentCategories
+                                ).let { plan ->
+                                    val removedIds = removedConsumableIds(currentState)
+                                    carConsumables.firstOrNull { it.id in removedIds && it.category == tempConsumable.category }
+                                        ?.let { ConsumableChainRepair.insteadOf(plan, it, breakdownMileage) } ?: plan
+                                }
+                                if (ConsumableChainRepair.insertContradictsDates(
+                                        chainWithoutRemoved(currentState, tempConsumable.category), plan,
+                                        tempConsumable.category, breakdownMileage, currentState.breakdownDate
+                                    )
+                                ) {
+                                    throw UserMessageException(UiText(R.string.error_consumable_dates_contradict))
+                                }
+                                if (plan.isActive) {
+                                    removedMileages += plan.replaced.mapNotNull { it.replacementMileage }
+                                        .filter { it > breakdownMileage }
+                                }
 
                                 plan.replaced.forEach { replaced ->
                                     val base = if (oilAnswer != null && replaced.id == closedOil?.id) {
@@ -898,7 +1079,9 @@ class AddBreakdownViewModel @Inject constructor(
                                 ).copy(
                                     isActive = plan.isActive,
                                     replacementMileage = plan.replacementMileage,
-                                    replacementDate = plan.replacementDate
+                                    replacementDate = plan.replacementDate,
+                                    oilLevelDropMl = plan.oilLevelDropMl,
+                                    oilLevelDropFraction = plan.oilLevelDropFraction
                                 )
                                 linkedConsumableIds.add(consumableRepository.insertConsumable(consumable))
                             }
@@ -911,26 +1094,23 @@ class AddBreakdownViewModel @Inject constructor(
                         // категории, активна уже она — и воскрешать предшественника нельзя
                         val consumablesAfterUpsert = consumableRepository
                             .getConsumablesByCarId(currentState.carId).firstOrNull() ?: emptyList()
-                        removedConsumableIds(currentState)
+                        val removed = removedConsumableIds(currentState)
                             .mapNotNull { id -> carConsumables.firstOrNull { it.id == id } }
-                            .forEach { removed ->
-                                consumableRepository.deleteConsumable(removed)
-                                ConsumableChainRepair
-                                    .reactivationTarget(
-                                        consumablesAfterUpsert.filterNot { it.id == removed.id },
-                                        removed
-                                    )
-                                    ?.let { predecessor ->
-                                        consumableRepository.updateConsumable(
-                                            predecessor.copy(
-                                                isActive = true,
-                                                replacementDate = null,
-                                                replacementMileage = null,
-                                                updatedAt = currentTime
-                                            )
-                                        )
-                                    }
+                        removed.forEach { consumableRepository.deleteConsumable(it) }
+                        removedMileages += removed.flatMap { listOfNotNull(it.installationMileage, it.replacementMileage) }
+                        // Убрали из середины цепочки — предшественник заменён следующей установкой
+                        ConsumableChainRepair.relinkOnDelete(consumablesAfterUpsert, removed, currentTime)
+                            .forEach { consumableRepository.updateConsumable(it) }
+                        // Удалили запись из истории — оживлять предыдущую незачем
+                        removed.filter { it.isActive }.forEach { gone ->
+                            ConsumableChainRepair.reactivationTarget(
+                                consumablesAfterUpsert.filterNot { it.id == gone.id }, gone
+                            )?.let {
+                                consumableRepository.updateConsumable(
+                                    ConsumableChainRepair.reactivated(it, currentTime)
+                                )
                             }
+                        }
                     }
                 
                     // Если используются конкретные запчасти, добавляем их в БД.
@@ -942,10 +1122,15 @@ class AddBreakdownViewModel @Inject constructor(
                     // всё равно числилась установленной в сервисе
                     val partInstallationType =
                         if (currentState.isServiceMaintenance) "Сервис" else "Самостоятельно"
+                    // Галочку не трогали — у сохранённых запчастей способ прежний: в записях 1.0.x
+                    // она снята и у сервисных, и «открыть — сохранить» делало их «Самостоятельно»
+                    val keepsInstallation =
+                        currentState.originalBreakdown?.isServiceMaintenance == currentState.isServiceMaintenance
                     if (!currentState.useGeneralPartsCost) {
                         for (addedPart in currentState.addedParts) {
                             val existing = addedPart.partId?.let { partRepository.getPartById(it).firstOrNull() }
                             if (existing != null) {
+                                if (existing.installMileage > breakdownMileage) removedMileages += existing.installMileage
                                 partRepository.updatePart(
                                     existing.copy(
                                         name = addedPart.name,
@@ -953,9 +1138,13 @@ class AddBreakdownViewModel @Inject constructor(
                                         partNumber = addedPart.partNumber.ifBlank { null },
                                         installDate = currentState.breakdownDate,
                                         installMileage = breakdownMileage,
+                                        // Ресурс сломанной запчасти отсчитывается от установки
+                                        mileageDriven = PartBreakSplit.drivenMileage(breakdownMileage, existing.breakdownMileage)
+                                            ?: existing.mileageDriven,
                                         price = addedPart.price,
                                         quantity = addedPart.quantity,
-                                        installationType = partInstallationType,
+                                        installationType =
+                                            if (keepsInstallation) existing.installationType else partInstallationType,
                                         photosPaths = addedPart.photosPaths.ifEmpty { null },
                                         notes = addedPart.notes.ifBlank { null },
                                         // Тип берётся у самой позиции, а не у события
@@ -995,8 +1184,10 @@ class AddBreakdownViewModel @Inject constructor(
                     currentState.originalPartIds.filterNot { addedPartIds.contains(it) }.forEach { partId ->
                         // Фото — не здесь: при откате транзакции они ещё нужны. Их удалит чистка
                         // сирот после фиксации (они в «затронутых» и больше никем не заняты)
-                        partRepository.getPartById(partId).firstOrNull()
-                            ?.let { partRepository.deletePart(it, deleteFiles = false) }
+                        partRepository.getPartById(partId).firstOrNull()?.let {
+                            partRepository.deletePart(it, deleteFiles = false)
+                            removedMileages += listOfNotNull(it.installMileage, it.breakdownMileage)
+                        }
                     }
 
                     if (currentState.breakdownId != null && currentState.originalBreakdown != null) {
@@ -1075,6 +1266,9 @@ class AddBreakdownViewModel @Inject constructor(
                     carRepository.updateCarMileageAfterEdit(
                         currentState.carId, currentState.originalBreakdown?.breakdownMileage, breakdownMileage
                     )
+                    removedMileages.maxOrNull()?.let {
+                        carRepository.updateCarMileageAfterDelete(currentState.carId, it)
+                    }
                 }
 
                 // Файлы — только после фиксации записи: при откате они ещё нужны.
@@ -1099,6 +1293,7 @@ class AddBreakdownViewModel @Inject constructor(
                 // Снимок currentState сделан до сохранения: набранное за это время
                 // он бы откатил, а поля ввода во время сохранения не блокируются
                 oilLevelAnswer = null
+                removedLaterAnswer = null
                 _state.value = _state.value.copy(
                     isSaving = false,
                     isSaved = true
@@ -1106,9 +1301,10 @@ class AddBreakdownViewModel @Inject constructor(
             } catch (e: Exception) {
                 // Сообщения у исключения может не быть — тогда экран просто замирал
                 // без единого следа, и правка выглядела потерянной
-                _state.value = currentState.copy(
+                // Не снимок currentState: он откатил бы набранное за время сохранения
+                _state.value = _state.value.copy(
                     isSaving = false,
-                    error = e.message ?: "Не удалось сохранить запись"
+                    error = e.toUiText(R.string.error_save_failed)
                 )
             }
         }
@@ -1142,3 +1338,15 @@ private fun removedConsumableIds(state: AddBreakdownState): Set<Long> {
     val kept = state.temporaryConsumables.mapNotNull { it.consumableId }.toSet()
     return state.originalConsumableIds.filterNot { it in kept }.toSet()
 }
+
+/** Введённое человеком — без ошибок и служебных полей, см. [FormEdits] */
+private fun typedIn(state: AddBreakdownState) = state.copy(
+    maintenanceTypeError = null,
+    titleError = null,
+    descriptionError = null,
+    breakdownMileageError = null,
+    partsCostError = null,
+    serviceCostError = null,
+    consumablesError = null,
+    touchedPhotos = emptySet()
+)

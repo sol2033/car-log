@@ -1,5 +1,8 @@
 package com.carlog.presentation.screens.car
 
+import com.carlog.presentation.components.rememberExitGuard
+import com.carlog.domain.model.CarOptions
+import com.carlog.presentation.components.storedLabel
 import com.carlog.util.PickerDates
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -23,9 +26,12 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.carlog.R
+import com.carlog.presentation.components.rememberTapSource
+import com.carlog.presentation.components.ErrorText
 import com.carlog.util.Attachments
 import com.carlog.presentation.components.AttachmentsPicker
 import com.carlog.presentation.components.MoneyVisualTransformation
+import com.carlog.presentation.components.text
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -42,7 +48,10 @@ fun AddCarScreen(
         }
     }
     
+    val exit = rememberExitGuard(viewModel.edits, onNavigateBack)
+
     Scaffold(
+        modifier = exit.modifier,
         topBar = {
             TopAppBar(
                 title = { 
@@ -52,10 +61,10 @@ fun AddCarScreen(
                     ) 
                 },
                 navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
+                    IconButton(onClick = exit.leave) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back"
+                            contentDescription = stringResource(R.string.back)
                         )
                     }
                 },
@@ -100,7 +109,7 @@ fun AddCarScreen(
                 onValueChange = viewModel::updateBrand,
                 label = { Text(stringResource(R.string.car_brand_required)) },
                 isError = state.brandError != null,
-                supportingText = state.brandError?.let { { Text(it) } },
+                supportingText = state.brandError?.let { { ErrorText(it) } },
                 modifier = Modifier.fillMaxWidth()
             )
             
@@ -109,7 +118,7 @@ fun AddCarScreen(
                 onValueChange = viewModel::updateModel,
                 label = { Text(stringResource(R.string.car_model_required)) },
                 isError = state.modelError != null,
-                supportingText = state.modelError?.let { { Text(it) } },
+                supportingText = state.modelError?.let { { ErrorText(it) } },
                 modifier = Modifier.fillMaxWidth()
             )
             
@@ -118,7 +127,7 @@ fun AddCarScreen(
                 onValueChange = viewModel::updateCurrentMileage,
                 label = { Text(stringResource(R.string.current_mileage_required)) },
                 isError = state.mileageError != null,
-                supportingText = state.mileageError?.let { { Text(it) } },
+                supportingText = state.mileageError?.let { { ErrorText(it) } },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier.fillMaxWidth()
             )
@@ -133,9 +142,10 @@ fun AddCarScreen(
                 value = state.purchaseDate,
                 onValueChange = {},
                 readOnly = true,
+                interactionSource = rememberTapSource { showDatePicker = true },
                 label = { Text(stringResource(R.string.car_purchase_date)) },
                 isError = state.purchaseDateError != null,
-                supportingText = state.purchaseDateError?.let { { Text(it) } },
+                supportingText = state.purchaseDateError?.let { { ErrorText(it) } },
                 trailingIcon = {
                     IconButton(onClick = { showDatePicker = true }) {
                         Icon(Icons.Default.CalendarToday, contentDescription = stringResource(R.string.select_date))
@@ -143,7 +153,6 @@ fun AddCarScreen(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { showDatePicker = true }
             )
             
             if (showDatePicker) {
@@ -160,7 +169,7 @@ fun AddCarScreen(
                                 showDatePicker = false
                             }
                         ) {
-                            Text("OK")
+                            Text(stringResource(R.string.ok))
                         }
                     },
                     dismissButton = {
@@ -178,7 +187,7 @@ fun AddCarScreen(
                 onValueChange = viewModel::updatePurchaseMileage,
                 label = { Text(stringResource(R.string.car_purchase_mileage_required)) },
                 isError = state.purchaseMileageError != null,
-                supportingText = state.purchaseMileageError?.let { { Text(it) } },
+                supportingText = state.purchaseMileageError?.let { { ErrorText(it) } },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier.fillMaxWidth()
             )
@@ -190,7 +199,7 @@ fun AddCarScreen(
                 label = { Text(stringResource(R.string.car_purchase_price)) },
                 isError = state.purchasePriceError != null,
                 supportingText = {
-                    Text(state.purchasePriceError ?: stringResource(R.string.car_purchase_price_hint))
+                    ErrorText(state.purchasePriceError, stringResource(R.string.car_purchase_price_hint))
                 },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 visualTransformation = MoneyVisualTransformation,
@@ -200,18 +209,13 @@ fun AddCarScreen(
             
             // Fuel Type Dropdown
             var fuelTypeExpanded by remember { mutableStateOf(false) }
-            val fuelTypes = listOf(
-                "Бензин",
-                "Дизель",
-                "Электро"
-            )
             
             ExposedDropdownMenuBox(
                 expanded = fuelTypeExpanded,
                 onExpandedChange = { fuelTypeExpanded = !fuelTypeExpanded }
             ) {
                 OutlinedTextField(
-                    value = state.fuelType,
+                    value = storedLabel(state.fuelType),
                     onValueChange = {},
                     readOnly = true,
                     label = { Text(stringResource(R.string.fuel_type_required)) },
@@ -225,9 +229,9 @@ fun AddCarScreen(
                     expanded = fuelTypeExpanded,
                     onDismissRequest = { fuelTypeExpanded = false }
                 ) {
-                    fuelTypes.forEach { fuelType ->
+                    CarOptions.FUEL_TYPES.forEach { fuelType ->
                         DropdownMenuItem(
-                            text = { Text(fuelType) },
+                            text = { Text(storedLabel(fuelType)) },
                             onClick = {
                                 viewModel.updateFuelType(fuelType)
                                 fuelTypeExpanded = false
@@ -237,10 +241,11 @@ fun AddCarScreen(
                 }
             }
             
-            // Gas Equipment (ГБО)
-            Row(
+            // Gas Equipment (ГБО) — у электромобиля его не бывает
+            if (state.fuelType != CarOptions.ELECTRIC) Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clickable { viewModel.updateHasGasEquipment(!state.hasGasEquipment) }
                     .padding(vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
@@ -259,17 +264,18 @@ fun AddCarScreen(
             // Gas Type (показывается только если ГБО установлено)
             if (state.hasGasEquipment) {
                 var gasTypeExpanded by remember { mutableStateOf(false) }
-                val gasTypes = listOf("Метан (CNG)", "Пропан-бутан")
                 
                 ExposedDropdownMenuBox(
                     expanded = gasTypeExpanded,
                     onExpandedChange = { gasTypeExpanded = !gasTypeExpanded }
                 ) {
                     OutlinedTextField(
-                        value = state.gasType ?: "",
+                        value = state.gasType?.let { storedLabel(it) } ?: "",
                         onValueChange = {},
                         readOnly = true,
                         label = { Text(stringResource(R.string.gas_type_required)) },
+                        isError = state.gasTypeError != null,
+                        supportingText = state.gasTypeError?.let { { ErrorText(it) } },
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = gasTypeExpanded) },
                         modifier = Modifier
                             .fillMaxWidth()
@@ -280,9 +286,9 @@ fun AddCarScreen(
                         expanded = gasTypeExpanded,
                         onDismissRequest = { gasTypeExpanded = false }
                     ) {
-                        gasTypes.forEach { gasType ->
+                        CarOptions.GAS_TYPES.forEach { gasType ->
                             DropdownMenuItem(
-                                text = { Text(gasType) },
+                                text = { Text(storedLabel(gasType)) },
                                 onClick = {
                                     viewModel.updateGasType(gasType)
                                     gasTypeExpanded = false
@@ -309,7 +315,10 @@ fun AddCarScreen(
                 },
                 isError = state.tankVolumeError != null,
                 supportingText = {
-                    Text(state.tankVolumeError ?: stringResource(R.string.car_tank_volume_hint))
+                    ErrorText(
+                        state.tankVolumeError,
+                        stringResource(if (isElectricCar) R.string.car_battery_capacity_hint else R.string.car_tank_volume_hint)
+                    )
                 },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 modifier = Modifier.fillMaxWidth()
@@ -331,8 +340,8 @@ fun AddCarScreen(
                     },
                     isError = state.gasTankVolumeError != null,
                     supportingText = {
-                        Text(
-                            state.gasTankVolumeError ?: stringResource(
+                        ErrorText(
+                            state.gasTankVolumeError, stringResource(
                                 if (isMethane) R.string.car_tank_volume_hint
                                 else R.string.car_gas_tank_volume_lpg_hint
                             )
@@ -356,6 +365,8 @@ fun AddCarScreen(
                 value = state.year,
                 onValueChange = viewModel::updateYear,
                 label = { Text(stringResource(R.string.car_year)) },
+                isError = state.yearError != null,
+                supportingText = state.yearError?.let { { ErrorText(it) } },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier.fillMaxWidth()
             )
@@ -383,19 +394,13 @@ fun AddCarScreen(
             
             // Transmission Type Dropdown
             var transmissionExpanded by remember { mutableStateOf(false) }
-            val transmissionTypes = listOf(
-                "Автомат",
-                "Механика",
-                "Робот",
-                "Вариатор"
-            )
             
             ExposedDropdownMenuBox(
                 expanded = transmissionExpanded,
                 onExpandedChange = { transmissionExpanded = !transmissionExpanded }
             ) {
                 OutlinedTextField(
-                    value = state.transmissionType,
+                    value = storedLabel(state.transmissionType),
                     onValueChange = {},
                     readOnly = true,
                     label = { Text(stringResource(R.string.transmission_type_label)) },
@@ -410,9 +415,9 @@ fun AddCarScreen(
                     expanded = transmissionExpanded,
                     onDismissRequest = { transmissionExpanded = false }
                 ) {
-                    transmissionTypes.forEach { transmission ->
+                    CarOptions.TRANSMISSIONS.forEach { transmission ->
                         DropdownMenuItem(
-                            text = { Text(transmission) },
+                            text = { Text(storedLabel(transmission)) },
                             onClick = {
                                 viewModel.updateTransmissionType(transmission)
                                 transmissionExpanded = false
@@ -424,18 +429,13 @@ fun AddCarScreen(
             
             // Drive Type Dropdown
             var driveTypeExpanded by remember { mutableStateOf(false) }
-            val driveTypes = listOf(
-                "Передний",
-                "Задний",
-                "Полный"
-            )
             
             ExposedDropdownMenuBox(
                 expanded = driveTypeExpanded,
                 onExpandedChange = { driveTypeExpanded = !driveTypeExpanded }
             ) {
                 OutlinedTextField(
-                    value = state.driveType,
+                    value = storedLabel(state.driveType),
                     onValueChange = {},
                     readOnly = true,
                     label = { Text(stringResource(R.string.drive_type_label)) },
@@ -450,9 +450,9 @@ fun AddCarScreen(
                     expanded = driveTypeExpanded,
                     onDismissRequest = { driveTypeExpanded = false }
                 ) {
-                    driveTypes.forEach { driveType ->
+                    CarOptions.DRIVES.forEach { driveType ->
                         DropdownMenuItem(
-                            text = { Text(driveType) },
+                            text = { Text(storedLabel(driveType)) },
                             onClick = {
                                 viewModel.updateDriveType(driveType)
                                 driveTypeExpanded = false
@@ -464,30 +464,13 @@ fun AddCarScreen(
             
             // Body Type Dropdown
             var bodyTypeExpanded by remember { mutableStateOf(false) }
-            val bodyTypes = listOf(
-                "Седан",
-                "Хэтчбек",
-                "Универсал",
-                "Купе",
-                "Кабриолет",
-                "Родстер",
-                "Тарга",
-                "Лимузин",
-                "Внедорожник",
-                "Кроссовер",
-                "Пикап",
-                "Фургон",
-                "Минивэн",
-                "Микроавтобус",
-                "Компактвэн"
-            )
             
             ExposedDropdownMenuBox(
                 expanded = bodyTypeExpanded,
                 onExpandedChange = { bodyTypeExpanded = !bodyTypeExpanded }
             ) {
                 OutlinedTextField(
-                    value = state.bodyType,
+                    value = storedLabel(state.bodyType),
                     onValueChange = {},
                     readOnly = true,
                     label = { Text(stringResource(R.string.body_type)) },
@@ -502,9 +485,9 @@ fun AddCarScreen(
                     expanded = bodyTypeExpanded,
                     onDismissRequest = { bodyTypeExpanded = false }
                 ) {
-                    bodyTypes.forEach { bodyType ->
+                    CarOptions.BODIES.forEach { bodyType ->
                         DropdownMenuItem(
-                            text = { Text(bodyType) },
+                            text = { Text(storedLabel(bodyType)) },
                             onClick = {
                                 viewModel.updateBodyType(bodyType)
                                 bodyTypeExpanded = false
@@ -521,19 +504,21 @@ fun AddCarScreen(
                 modifier = Modifier.fillMaxWidth()
             )
             
-            OutlinedTextField(
+            // У электромобиля литров нет. Уже записанное значение не прячем — его иначе не исправить
+            val hadEngineVolume = remember(state.fuelType) { state.engineVolume.isNotBlank() }
+            if (state.fuelType != CarOptions.ELECTRIC || hadEngineVolume) OutlinedTextField(
                 value = state.engineVolume,
                 onValueChange = viewModel::updateEngineVolume,
                 label = { Text(stringResource(R.string.engine_volume_label)) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 isError = state.engineVolumeError != null,
-                supportingText = state.engineVolumeError?.let { { Text(it) } },
+                supportingText = state.engineVolumeError?.let { { ErrorText(it) } },
                 modifier = Modifier.fillMaxWidth()
             )
 
             // Объём между MIN и MAX щупа — для расхода масла, указанного «долей щупа».
             // Не обязателен: спросим при первом таком ответе, исправить можно в любой момент
-            if (state.oilConsumptionEnabled && state.fuelType != "Электро") {
+            if (state.showsOilDipstick) {
                 OutlinedTextField(
                     value = if (state.oilDipstickVolumeUnknown) "" else state.oilDipstickVolume,
                     onValueChange = viewModel::updateOilDipstickVolume,
@@ -541,7 +526,7 @@ fun AddCarScreen(
                     label = { Text(stringResource(R.string.oil_dipstick_volume_label)) },
                     isError = state.oilDipstickVolumeError != null,
                     supportingText = {
-                        Text(state.oilDipstickVolumeError ?: stringResource(R.string.oil_dipstick_volume_hint))
+                        ErrorText(state.oilDipstickVolumeError, stringResource(R.string.oil_dipstick_volume_hint))
                     },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth()
@@ -601,7 +586,7 @@ fun AddCarScreen(
             // Error message
             if (state.error != null) {
                 Text(
-                    text = state.error!!,
+                    text = state.error!!.text(),
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall
                 )

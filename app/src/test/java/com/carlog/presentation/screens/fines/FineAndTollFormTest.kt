@@ -1,5 +1,8 @@
 package com.carlog.presentation.screens.fines
 
+import com.carlog.util.DateUtils
+import com.carlog.util.UiText
+import com.carlog.R
 import androidx.lifecycle.SavedStateHandle
 import com.carlog.data.backup.DataChangeNotifier
 import com.carlog.data.repository.FineRepository
@@ -77,7 +80,7 @@ class FineAndTollFormTest {
         vm.saveFine()
         advanceUntilIdle()
 
-        assertEquals("Введите корректную сумму", vm.amountError.value)
+        assertEquals(UiText(R.string.error_valid_amount), vm.amountError.value)
         coVerify(exactly = 0) { fineRepository.insertFine(any()) }
     }
 
@@ -131,7 +134,7 @@ class FineAndTollFormTest {
 
         vm.save()
         advanceUntilIdle()
-        assertEquals("Обязательное поле", vm.amountError.value)
+        assertEquals(UiText(R.string.error_required_field), vm.amountError.value)
         assertEquals(false, vm.isSaving.value)
 
         vm.updateAmount("300")
@@ -140,5 +143,55 @@ class FineAndTollFormTest {
 
         coVerify(exactly = 1) { tollPaymentRepository.insertTollPayment(any()) }
         assertEquals(true, vm.saveSuccess.value)
+    }
+
+    @Test
+    fun `отрицательная оплата штрафа не сохраняется, но скрытая не мешает`() = runTest(dispatcher) {
+        val vm = AddFineViewModel(fineRepository, dataChangeNotifier, handle())
+        vm.updateAmount("500")
+        vm.updateIsPaid(true)
+        vm.updatePaidAmount("-250")
+        vm.saveFine()
+        advanceUntilIdle()
+        assertEquals(UiText(R.string.error_valid_amount), vm.paidAmountError.value)
+        coVerify(exactly = 0) { fineRepository.insertFine(any()) }
+
+        // Поля оплаты не видно — ошибки в нём пользователь не нашёл бы
+        vm.updateIsPaid(false)
+        vm.saveFine()
+        advanceUntilIdle()
+        coVerify(exactly = 1) { fineRepository.insertFine(match { it.paidAmount == null }) }
+    }
+
+    /** BUG-155: случайный тап по переключателю стирал дату и сумму платежа */
+    @Test
+    fun `отметку об оплате сняли и вернули — платёж на месте`() = runTest(dispatcher) {
+        val vm = AddFineViewModel(fineRepository, dataChangeNotifier, handle())
+        vm.updateIsPaid(true)
+        vm.updatePaidDate(1_000L)
+        vm.updatePaidAmount("250")
+        vm.updateIsPaid(false)
+        vm.updateIsPaid(true)
+        assertEquals("250", vm.paidAmount.value)
+        assertEquals(1_000L, vm.paidDate.value)
+    }
+
+    /** BUG-156: у прежних записей срок — конец суток; он по-прежнему следует за датой постановления */
+    @Test
+    fun `срок прежней записи следует за датой и сохраняется полднем`() = runTest(dispatcher) {
+        val day = java.time.LocalDate.of(2026, 1, 10)
+        val old = Fine(
+            id = 5, carId = 1, date = DateUtils.startOfDayMillis(day), amount = 500.0, violationType = "Другое",
+            customViolation = "x", discountUntil = DateUtils.endOfDayMillis(day.plusDays(30))
+        )
+        every { fineRepository.getFineById(5) } returns flowOf(old)
+        val saved = slot<Fine>()
+        coEvery { fineRepository.updateFine(capture(saved)) } returns Unit
+        val vm = AddFineViewModel(fineRepository, dataChangeNotifier, SavedStateHandle(mapOf("carId" to 1L, "fineId" to "5")))
+        advanceUntilIdle()
+        vm.updateDate(DateUtils.startOfDayMillis(day.plusDays(1)))
+        vm.saveFine()
+        advanceUntilIdle()
+        assertEquals(DateUtils.noonMillis(day.plusDays(31)), saved.captured.discountUntil)
     }
 }

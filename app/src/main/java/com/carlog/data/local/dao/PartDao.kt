@@ -58,9 +58,9 @@ interface PartDao {
 
     // Пересчитывает пройденный ресурс после изменения пробега установки/поломки
     @Query("""
-        UPDATE parts SET mileageDriven = breakdownMileage - installMileage, updatedAt = :updatedAt
+        UPDATE parts SET mileageDriven = MAX(0, breakdownMileage - installMileage), updatedAt = :updatedAt
         WHERE carId = :carId AND breakdownMileage IS NOT NULL AND mileageDriven IS NOT NULL
-        AND mileageDriven != breakdownMileage - installMileage
+        AND mileageDriven != MAX(0, breakdownMileage - installMileage)
     """)
     suspend fun refreshMileageDriven(carId: Long, updatedAt: Long)
 }

@@ -94,6 +94,9 @@ enum class BackupErrorType(val isTransient: Boolean) {
     /** 507 — на Яндекс.Диске закончилось место */
     QUOTA_EXCEEDED(false),
 
+    /** Кончилось место на самом телефоне: архив негде собрать, скачанное некуда записать */
+    DEVICE_FULL(false),
+
     /** 404 — копию удалили с Диска, пока пользователь смотрел на список */
     NOT_FOUND(false),
 
@@ -109,7 +112,22 @@ enum class BackupErrorType(val isTransient: Boolean) {
  */
 object BackupErrorClassifier {
 
-    fun classify(error: Throwable?): BackupErrorType = when (error) {
+    fun classify(error: Throwable?): BackupErrorType = when {
+        // Это тоже IOException, и раньше оно выглядело как «нет интернета»
+        generateSequence(error) { it.cause }.take(MAX_CAUSES).any(::isDeviceFull) -> BackupErrorType.DEVICE_FULL
+        else -> classifyByType(error)
+    }
+
+    /** Без классов Android: у ErrnoException и SQLiteFullException смотрим на текст */
+    private fun isDeviceFull(error: Throwable): Boolean {
+        val message = error.message ?: return false
+        return DEVICE_FULL_MARKS.any { message.contains(it, ignoreCase = true) }
+    }
+
+    private const val MAX_CAUSES = 10
+    private val DEVICE_FULL_MARKS = listOf("ENOSPC", "No space left on device", "database or disk is full")
+
+    private fun classifyByType(error: Throwable?): BackupErrorType = when (error) {
         null -> BackupErrorType.UNKNOWN
         // Обёртка несёт шаг и хост для журнала, категорию определяет исходная причина
         is BackupNetworkException -> classify(error.cause)
@@ -125,7 +143,8 @@ object BackupErrorClassifier {
         code == 401 || code == 403 -> BackupErrorType.UNAUTHORIZED
         code == 404 -> BackupErrorType.NOT_FOUND
         code == 507 -> BackupErrorType.QUOTA_EXCEEDED
-        code == 429 -> BackupErrorType.SERVER
+        // 423 — Диск занят другой операцией: это проходит само
+        code == 429 || code == 423 -> BackupErrorType.SERVER
         code >= 500 -> BackupErrorType.SERVER
         else -> BackupErrorType.UNKNOWN
     }

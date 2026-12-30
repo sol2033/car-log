@@ -24,7 +24,10 @@ import java.util.concurrent.TimeUnit
  * Все неуспешные ответы поднимаются как [YandexDiskException] с HTTP-кодом: по коду
  * [BackupErrorClassifier] решает, временная это неполадка (повторим) или постоянная.
  */
-class YandexDiskApi(private val token: String) {
+class YandexDiskApi(
+    private val token: String,
+    private val client: OkHttpClient = defaultClient()
+) {
 
     companion object {
         private const val BASE_URL = "https://cloud-api.yandex.net/v1/disk"
@@ -46,14 +49,14 @@ class YandexDiskApi(private val token: String) {
 
         /** Сколько раз перезапрашиваем ссылку на загрузку, надеясь получить другой загрузчик */
         private const val UPLOAD_ATTEMPTS = 3
-    }
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(120, TimeUnit.SECONDS)
-        .writeTimeout(120, TimeUnit.SECONDS)
-        .retryOnConnectionFailure(true)
-        .build()
+        private fun defaultClient() = OkHttpClient.Builder()
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
+            .writeTimeout(120, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
 
     private fun authHeader() = "OAuth $token"
 
@@ -154,7 +157,7 @@ class YandexDiskApi(private val token: String) {
             } catch (e: YandexDiskException) {
                 val wrapped = BackupNetworkException(BackupPhase.UPLOAD, hostOf(uploadUrl), e)
                 // 4xx и 507 детерминированы — другой хост загрузчика их не изменит
-                if (e.code < 500) throw wrapped
+                if (e.code < 500 || e.code == 507) throw wrapped
                 lastError = wrapped
             } catch (e: IOException) {
                 lastError = BackupNetworkException(BackupPhase.UPLOAD, hostOf(uploadUrl), e)
@@ -184,21 +187,20 @@ class YandexDiskApi(private val token: String) {
     /**
      * Возвращает список резервных копий, отсортированных от новых к старым.
      * Описи (`CarLog_Manifest_*`) сюда не попадают — у них другой префикс.
+     * До первой копии папки на Диске нет — это пустой список, а не ошибка.
      */
     fun listBackups(): List<YandexBackupFile> {
-        val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.getDefault())
         val fields = "_embedded.items.name,_embedded.items.path," +
                 "_embedded.items.modified,_embedded.items.size,_embedded.total"
 
-        return listFolderItems(BACKUP_FOLDER_PATH, fields)
+        return orEmptyIfNoFolder { listFolderItems(BACKUP_FOLDER_PATH, fields) }
             .mapNotNull { item ->
                 val name = item.optString("name")
                 if (!name.startsWith(BACKUP_PREFIX)) return@mapNotNull null
                 YandexBackupFile(
                     name = name,
                     path = item.optString("path"),
-                    timestamp = runCatching { sdf.parse(item.optString("modified"))?.time }
-                        .getOrNull() ?: 0L,
+                    timestamp = modifiedAt(item),
                     size = item.optLong("size", 0)
                 )
             }
@@ -211,14 +213,29 @@ class YandexDiskApi(private val token: String) {
      * трафик на каждом бэкапе, а больше от листинга ничего и не нужно.
      * Папки может ещё не быть — это не ошибка, значит медиа не заливали ни разу.
      */
-    fun listMediaNames(): Set<String> = try {
-        listFolderItems(MEDIA_FOLDER_PATH, "_embedded.items.name,_embedded.total")
+    fun listMediaNames(): Set<String> =
+        orEmptyIfNoFolder { listFolderItems(MEDIA_FOLDER_PATH, "_embedded.items.name,_embedded.total") }
             .map { it.optString("name") }
             .filter { it.isNotEmpty() }
             .toSet()
+
+    /** Те же файлы со временем заливки — для уборки, которой нельзя трогать свежие */
+    fun listMedia(): List<RemoteMedia> =
+        orEmptyIfNoFolder {
+            listFolderItems(MEDIA_FOLDER_PATH, "_embedded.items.name,_embedded.items.modified,_embedded.total")
+        }
+            .filter { it.optString("name").isNotEmpty() }
+            .map { RemoteMedia(it.optString("name"), modifiedAt(it)) }
+
+    private fun modifiedAt(item: JSONObject): Long = runCatching {
+        SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US).parse(item.optString("modified"))?.time
+    }.getOrNull() ?: 0L
+
+    private inline fun orEmptyIfNoFolder(list: () -> List<JSONObject>): List<JSONObject> = try {
+        list()
     } catch (e: Exception) {
         // Код достаём сквозь обёртку с шагом и хостом
-        if (e.yandexHttpCode == 404) emptySet() else throw e
+        if (e.yandexHttpCode == 404) emptyList() else throw e
     }
 
     /** Постраничный обход папки: за раз Яндекс отдаёт ограниченное число записей. */

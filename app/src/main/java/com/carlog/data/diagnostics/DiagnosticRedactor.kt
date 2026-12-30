@@ -1,7 +1,7 @@
 package com.carlog.data.diagnostics
 
 /**
- * Вычищает секреты из текста, попадающего в журнал.
+ * Вычищает секреты и имена файлов пользователя из текста, попадающего в журнал.
  *
  * Зачем это обязательно: журнал задуман так, что пользователь **отправляет файл разработчику**
  * — почтой или через облако. Если в него попадёт OAuth-токен Яндекса или подписанная ссылка
@@ -30,11 +30,43 @@ object DiagnosticRedactor {
      */
     private val URL_QUERY = Regex("""(https?://[^\s?#]+)[?#]\S*""", RegexOption.IGNORE_CASE)
 
+    /** Адрес файла у системного провайдера: в нём бывает имя файла. Кто провайдер — оставляем */
+    private val CONTENT_URI = Regex("""(content://[^/\s]+)/[^\s,)}\]]+""", RegexOption.IGNORE_CASE)
+
+    /**
+     * Путь к файлу пользователя («/storage/emulated/0/Download/Договор Иванов.pdf: open failed»).
+     * В именах бывают пробелы, поэтому путь тянется до двоеточия, стека или конца строки.
+     * Папка самого приложения (`/data/…`) остаётся: имена там придумывает оно само.
+     */
+    private val USER_PATH = Regex(
+        """(?:file://)?/(?:storage|sdcard|mnt|document|tree)/.*?(?=: | / at |\n|$)""", RegexOption.IGNORE_CASE
+    )
+
+    /**
+     * Документ системного провайдера («primary:Download/Иванов Сергей полис.pdf»): слеша в начале
+     * нет, и из имени с пробелами [USER_FILE_NAME] скрывал только последнее слово.
+     */
+    private val DOCUMENT_ID = Regex(
+        """(?<![\w-])(?:primary|home|raw|[0-9A-F]{4}-[0-9A-F]{4}):(?=\S).*?(?=: | at /| / at |\n|$)""",
+        RegexOption.IGNORE_CASE
+    )
+
+    /** Имя файла без пути; свои имена (`IMG_<uuid>.jpg`, `CarLog_Backup_…`) — не секрет */
+    private val USER_FILE_NAME = Regex(
+        """(?<![^\s"'«(=/])(?!(?:IMG_|DOC_|FILE_|CarLog_|car_log_|restore_|import_|before_restore))""" +
+            """[^\s"'«»(=/:]+\.(pdf|jpe?g|png|webp|heic|gif|zip|db|docx?|xlsx?|txt)(?![\w.])""",
+        RegexOption.IGNORE_CASE
+    )
+
     fun redact(text: String?): String? {
         if (text.isNullOrEmpty()) return text
         return text
             .replace(OAUTH_HEADER, "OAuth $MASK")
             .replace(ACCESS_TOKEN, "access_token=$MASK")
             .replace(URL_QUERY) { match -> "${match.groupValues[1]}?$MASK" }
+            .replace(CONTENT_URI) { match -> "${match.groupValues[1]}/$MASK" }
+            .replace(DOCUMENT_ID, MASK)
+            .replace(USER_PATH, MASK)
+            .replace(USER_FILE_NAME) { match -> "$MASK.${match.groupValues[1]}" }
     }
 }

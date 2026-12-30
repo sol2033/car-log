@@ -1,5 +1,11 @@
 package com.carlog.presentation.screens.cardetail
 
+import com.carlog.util.launchToEnd
+import com.carlog.util.keepDraft
+import com.carlog.util.restoredDraft
+import androidx.lifecycle.SavedStateHandle
+import com.carlog.presentation.components.ActionErrors
+import kotlinx.coroutines.Job
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.carlog.data.backup.DataChangeNotifier
@@ -18,13 +24,20 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import com.carlog.R
+import com.carlog.util.UiText
+import com.carlog.util.toUiText
 
 @HiltViewModel
 class CarDetailViewModel @Inject constructor(
     private val carRepository: CarRepository,
     private val dataChangeNotifier: DataChangeNotifier,
-    private val valuationRepository: CarValuationRepository
+    private val valuationRepository: CarValuationRepository,
+    savedStateHandle: SavedStateHandle
 ) : ViewModel() {
+
+    /** Сбои действий, у которых нет своей формы */
+    val actionErrors = ActionErrors()
 
     // === Рыночная стоимость (1.5.0) ===
 
@@ -33,8 +46,12 @@ class CarDetailViewModel @Inject constructor(
     val valuations: StateFlow<List<CarValuation>> = _valuations.asStateFlow()
 
     /** Открытая форма оценки; null — закрыта */
-    private val _valuationForm = MutableStateFlow<ValuationFormState?>(null)
+    private val _valuationForm = MutableStateFlow(savedStateHandle.restoredDraft<ValuationFormState>())
     val valuationForm: StateFlow<ValuationFormState?> = _valuationForm.asStateFlow()
+
+    init {
+        savedStateHandle.keepDraft { _valuationForm.value?.takeIf { !it.isSaving }?.copy(saveError = null) }
+    }
 
     private var valuationsCarId: Long? = null
 
@@ -94,7 +111,7 @@ class CarDetailViewModel @Inject constructor(
             return
         }
         _valuationForm.value = checked.copy(isSaving = true)
-        viewModelScope.launch {
+        viewModelScope.launchToEnd {
             try {
                 val now = System.currentTimeMillis()
                 val original = checked.original
@@ -127,13 +144,13 @@ class CarDetailViewModel @Inject constructor(
                 dataChangeNotifier.notifyDataChanged()
                 _valuationForm.value = null
             } catch (e: Exception) {
-                _valuationForm.value = checked.copy(isSaving = false, saveError = e.message)
+                _valuationForm.value = checked.copy(isSaving = false, saveError = e.toUiText(R.string.error_save_failed))
             }
         }
     }
 
     fun deleteValuation(valuation: CarValuation) {
-        viewModelScope.launch {
+        actionErrors.launch(viewModelScope, R.string.error_deleting) {
             valuationRepository.deleteValuation(valuation)
             dataChangeNotifier.notifyDataChanged()
         }
@@ -156,19 +173,24 @@ class CarDetailViewModel @Inject constructor(
     val lowerMileageConfirmation: StateFlow<LowerMileageConfirmation?> =
         _lowerMileageConfirmation.asStateFlow()
 
+    private var carSubscription: Job? = null
+
+    /** Экран зовёт это при каждом возврате; ViewModel у карточки своя, второй подписки не нужно */
     fun loadCar(carId: Long) {
+        if (valuationsCarId == carId && carSubscription?.isActive == true) return
+        carSubscription?.cancel()
         observeValuations(carId)
-        viewModelScope.launch {
+        carSubscription = viewModelScope.launch {
             try {
                 carRepository.getCarById(carId).collect { car ->
                     if (car != null) {
                         _uiState.value = CarDetailUiState.Success(car)
                     } else {
-                        _uiState.value = CarDetailUiState.Error("Автомобиль не найден")
+                        _uiState.value = CarDetailUiState.Error(UiText(R.string.error_car_not_found))
                     }
                 }
             } catch (e: Exception) {
-                _uiState.value = CarDetailUiState.Error(e.message ?: "Неизвестная ошибка")
+                _uiState.value = CarDetailUiState.Error(e.toUiText(R.string.error_loading))
             }
         }
     }
@@ -210,18 +232,14 @@ class CarDetailViewModel @Inject constructor(
             return
         }
 
-        viewModelScope.launch {
-            try {
-                _lowerMileageConfirmation.value = LowerMileageConfirmation(
-                    carId = car.id,
-                    newMileage = newMileage,
-                    currentMileage = car.currentMileage,
-                    maxRecordedMileage = carRepository.getMaxRecordedMileage(car.id),
-                    affectedRecordsCount = carRepository.getRecordsCountAboveMileage(car.id, newMileage)
-                )
-            } catch (e: Exception) {
-                _uiState.value = CarDetailUiState.Error(e.message ?: "Ошибка при обновлении пробега")
-            }
+        actionErrors.launch(viewModelScope, R.string.error_mileage_update) {
+            _lowerMileageConfirmation.value = LowerMileageConfirmation(
+                carId = car.id,
+                newMileage = newMileage,
+                currentMileage = car.currentMileage,
+                maxRecordedMileage = carRepository.getMaxRecordedMileage(car.id),
+                affectedRecordsCount = carRepository.getRecordsCountAboveMileage(car.id, newMileage)
+            )
         }
     }
 
@@ -232,42 +250,40 @@ class CarDetailViewModel @Inject constructor(
     // Пользователь подтвердил уменьшение: пробег записей прижимается к новому значению
     fun confirmLowerMileage() {
         val confirmation = _lowerMileageConfirmation.value ?: return
-        viewModelScope.launch {
-            try {
-                carRepository.lowerMileageWithRecords(confirmation.carId, confirmation.newMileage)
-                // Уведомляем об изменении данных для авто-бэкапа
-                dataChangeNotifier.notifyDataChanged()
-                _lowerMileageConfirmation.value = null
-                _showMileageInputDialog.value = false
-            } catch (e: Exception) {
-                _uiState.value = CarDetailUiState.Error(e.message ?: "Ошибка при обновлении пробега")
-            }
+        actionErrors.launch(viewModelScope, R.string.error_mileage_update) {
+            carRepository.lowerMileageWithRecords(confirmation.carId, confirmation.newMileage)
+            // Уведомляем об изменении данных для авто-бэкапа
+            dataChangeNotifier.notifyDataChanged()
+            _lowerMileageConfirmation.value = null
+            _showMileageInputDialog.value = false
         }
     }
 
+    // Удаление уже идёт: второе нажатие удаляло бы и возвращалось назад ещё раз
+    private var isDeleting = false
+
     fun deleteCar(car: Car, onDeleted: () -> Unit) {
-        viewModelScope.launch {
+        if (isDeleting) return
+        isDeleting = true
+        _showDeleteDialog.value = false
+        actionErrors.launch(viewModelScope, R.string.error_deleting) {
             try {
                 carRepository.deleteCar(car)
                 // Уведомляем об изменении данных для авто-бэкапа
                 dataChangeNotifier.notifyDataChanged()
-                _showDeleteDialog.value = false
                 onDeleted()
             } catch (e: Exception) {
-                _uiState.value = CarDetailUiState.Error(e.message ?: "Ошибка при удалении")
+                isDeleting = false
+                throw e
             }
         }
     }
 
     fun updateMileage(carId: Long, newMileage: Int) {
-        viewModelScope.launch {
-            try {
-                carRepository.updateMileage(carId, newMileage)
-                // Уведомляем об изменении данных для авто-бэкапа
-                dataChangeNotifier.notifyDataChanged()
-            } catch (e: Exception) {
-                _uiState.value = CarDetailUiState.Error(e.message ?: "Ошибка при обновлении пробега")
-            }
+        actionErrors.launch(viewModelScope, R.string.error_mileage_update) {
+            carRepository.updateMileage(carId, newMileage)
+            // Уведомляем об изменении данных для авто-бэкапа
+            dataChangeNotifier.notifyDataChanged()
         }
     }
 }
@@ -288,7 +304,7 @@ data class LowerMileageConfirmation(
 sealed class CarDetailUiState {
     object Loading : CarDetailUiState()
     data class Success(val car: Car) : CarDetailUiState()
-    data class Error(val message: String) : CarDetailUiState()
+    data class Error(val message: UiText) : CarDetailUiState()
 }
 
 /** Форма оценки рыночной стоимости (1.5.0) */
@@ -300,13 +316,13 @@ data class ValuationFormState(
     val marketMax: String = "",
     val ownEstimate: String = "",
     val notes: String = "",
-    val dateError: String? = null,
-    val marketMinError: String? = null,
-    val marketMaxError: String? = null,
-    val estimateError: String? = null,
-    val saveError: String? = null,
+    val dateError: UiText? = null,
+    val marketMinError: UiText? = null,
+    val marketMaxError: UiText? = null,
+    val estimateError: UiText? = null,
+    val saveError: UiText? = null,
     val isSaving: Boolean = false
-) {
+) : java.io.Serializable {
     val hasErrors: Boolean
         get() = dateError != null || marketMinError != null || marketMaxError != null || estimateError != null
 }

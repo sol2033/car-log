@@ -27,8 +27,9 @@ class FineRepository @Inject constructor(
 
     /** Удаляет запись вместе с её вложениями: каскад БД до файлов в хранилище не достаёт */
     suspend fun deleteFine(fine: Fine) {
-        FileHelper.deleteFiles(fine.photosPaths)
+        // Файлы — после записи в базу: если удаление сорвалось, у штрафа вложения на месте
         fineDao.deleteFine(fine)
+        FileHelper.deleteFiles(fine.photosPaths)
     }
 
     fun getFineById(fineId: Long): Flow<Fine?> {

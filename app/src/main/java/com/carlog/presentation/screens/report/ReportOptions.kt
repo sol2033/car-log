@@ -1,5 +1,6 @@
 package com.carlog.presentation.screens.report
 
+import com.carlog.presentation.screens.statistics.StatisticsPeriodRange
 import androidx.annotation.StringRes
 import com.carlog.R
 import com.carlog.domain.model.MileageFilter
@@ -101,7 +102,7 @@ data class ReportOptions(
 /**
  * Диапазон отчёта — в запрос калькулятора статистики, тот же, что у экрана.
  *
- * «Всё время» и диапазон пробега берут даты с 2000 года (как «Всё время» на экране,
+ * «Всё время» и диапазон пробега берут даты с запасом (как «Всё время» на экране,
  * точки графика при этом начинаются с первой записи). Пробег — фильтром поверх дат.
  */
 fun ReportRange.toStatisticsQuery(
@@ -131,11 +132,19 @@ fun ReportRange.toStatisticsQuery(
     )
 }
 
-/** Попадает ли запись в диапазон отчёта. `mileage == null` — у записи нет пробега */
-fun ReportRange.contains(date: Long, mileage: Int?): Boolean = when (this) {
-    ReportRange.AllTime -> true
-    is ReportRange.Dates -> DateUtils.toLocalDate(date).let { !it.isBefore(from) && !it.isAfter(to) }
-    is ReportRange.Mileage -> mileage != null && mileage in from..to
+/**
+ * Попадает ли запись в диапазон отчёта. `mileage == null` — у записи нет пробега.
+ *
+ * Верхняя граница та же, что у [toStatisticsQuery]: полис, который начнётся через месяц,
+ * стоял в журнале «за всё время», а в «Всего потрачено» не входил.
+ */
+fun ReportRange.contains(date: Long, mileage: Int?, today: LocalDate): Boolean {
+    val day = DateUtils.toLocalDate(date)
+    return when (this) {
+        ReportRange.AllTime -> !day.isAfter(today)
+        is ReportRange.Dates -> !day.isBefore(from) && !day.isAfter(to)
+        is ReportRange.Mileage -> mileage != null && mileage in from..to && !day.isAfter(today)
+    }
 }
 
-private val ALL_TIME_START: LocalDate = LocalDate.of(2000, 1, 1)
+private val ALL_TIME_START: LocalDate = StatisticsPeriodRange.ALL_TIME_START

@@ -1,5 +1,6 @@
 package com.carlog.presentation.screens.integrity
 
+import kotlinx.coroutines.CancellationException
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.carlog.data.backup.DataChangeNotifier
@@ -7,6 +8,7 @@ import com.carlog.data.integrity.DataIntegrityChecker
 import com.carlog.data.integrity.EventCandidate
 import com.carlog.data.integrity.IntegrityFinding
 import com.carlog.data.preferences.IntegrityPreferences
+import com.carlog.data.repository.CarRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -14,6 +16,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import com.carlog.R
+import com.carlog.util.launchToEnd
+import com.carlog.util.UiText
+import com.carlog.util.toUiText
 
 data class DataCheckUiState(
     val isLoading: Boolean = true,
@@ -21,14 +27,15 @@ data class DataCheckUiState(
     /** Сколько находок скрыто пользователем (кнопкой «Оставить как есть») */
     val hiddenCount: Int = 0,
     val showHidden: Boolean = false,
-    val error: String? = null
+    val error: UiText? = null
 )
 
 @HiltViewModel
 class DataCheckViewModel @Inject constructor(
     private val checker: DataIntegrityChecker,
     private val preferences: IntegrityPreferences,
-    private val dataChangeNotifier: DataChangeNotifier
+    private val dataChangeNotifier: DataChangeNotifier,
+    private val carRepository: CarRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(DataCheckUiState())
@@ -38,9 +45,12 @@ class DataCheckViewModel @Inject constructor(
         rescan()
     }
 
-    fun rescan() {
+    fun rescan() = scan(failure = null)
+
+    /** @param failure почему не удалось исправление — остаётся на экране вместе со свежим списком */
+    private fun scan(failure: UiText?) {
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
+            _uiState.value = _uiState.value.copy(isLoading = true, error = failure)
             try {
                 val all = checker.scan()
                 val ignored = preferences.ignoredFindings.firstOrNull().orEmpty()
@@ -54,7 +64,7 @@ class DataCheckViewModel @Inject constructor(
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
-                    error = e.message ?: "Не удалось проверить данные"
+                    error = e.toUiText(R.string.error_data_check)
                 )
             }
         }
@@ -66,21 +76,21 @@ class DataCheckViewModel @Inject constructor(
     }
 
     fun ignoreFinding(finding: IntegrityFinding) {
-        viewModelScope.launch {
+        viewModelScope.launchToEnd {
             preferences.ignore(finding.id)
             rescan()
         }
     }
 
     fun restoreHidden() {
-        viewModelScope.launch {
+        viewModelScope.launchToEnd {
             preferences.clearIgnored()
             rescan()
         }
     }
 
-    fun linkPart(finding: IntegrityFinding.UnlinkedPart, candidate: EventCandidate) = fix {
-        checker.linkPartToEvent(finding.part.id, candidate)
+    fun linkPart(finding: IntegrityFinding.UnlinkedPart, candidate: EventCandidate, remainderName: String) = fix {
+        checker.linkPartToEvent(finding.part.id, candidate, remainderName)
     }
 
     fun applyAccidentRepairCost(finding: IntegrityFinding.AccidentWithoutRepairCost, serviceCost: Double) = fix {
@@ -101,19 +111,25 @@ class DataCheckViewModel @Inject constructor(
     }
 
     fun repairConsumableActivity(finding: IntegrityFinding.StaleActiveConsumable) = fix {
-        checker.repairConsumableActivity(finding.active.carId, finding.category)
+        val carId = finding.active.carId
+        // Снятая ошибочная замена (160 000 вместо 16 000) могла держать пробег машины
+        checker.repairConsumableActivity(carId, finding.category)
+            ?.let { carRepository.updateCarMileageAfterDelete(carId, it) }
     }
 
     /** Общая обвязка исправления: применить, уведомить бэкап, пересканировать */
     private fun fix(action: suspend () -> Unit) {
-        viewModelScope.launch {
-            try {
+        viewModelScope.launchToEnd {
+            val failure = try {
                 action()
                 dataChangeNotifier.notifyDataChanged()
+                null
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(error = e.message ?: "Не удалось исправить")
+                e.toUiText(R.string.error_data_fix)
             }
-            rescan()
+            scan(failure)
         }
     }
 }

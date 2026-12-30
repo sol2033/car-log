@@ -6,14 +6,17 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import androidx.datastore.preferences.preferencesDataStoreFile
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
 
+private const val FILE_NAME = "integrity_preferences"
+
 private val Context.integrityDataStore: DataStore<Preferences> by preferencesDataStore(
-    name = "integrity_preferences"
+    name = FILE_NAME
 )
 
 /**
@@ -27,8 +30,17 @@ class IntegrityPreferences @Inject constructor(
 ) {
     private val dataStore = context.integrityDataStore
 
-    private companion object {
-        val IGNORED_FINDINGS = stringSetPreferencesKey("ignored_findings")
+    companion object {
+        private val IGNORED_FINDINGS = stringSetPreferencesKey("ignored_findings")
+
+        /**
+         * База подменена: отметки держатся на id записей, а под тем же id теперь может быть другая
+         * запись — её настоящая находка сразу оказалась бы скрытой. Удаляем файл, а не правим
+         * хранилище: следом процесс перезапустится, и прочитать прежнее из памяти будет некому.
+         */
+        fun forgetAll(context: Context) {
+            context.preferencesDataStoreFile(FILE_NAME).delete()
+        }
     }
 
     val ignoredFindings: Flow<Set<String>> = dataStore.data.map { preferences ->

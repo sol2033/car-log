@@ -20,6 +20,7 @@ class ConsumablePreferences @Inject constructor(
     
     companion object {
         private val SELECTED_CATEGORIES = stringSetPreferencesKey("selected_categories")
+        private fun selectedCategoriesKey(carId: Long) = stringSetPreferencesKey("selected_categories_$carId")
         
         // Интервалы по пробегу (ключ = категория)
         private fun intervalMileageKey(category: String) = intPreferencesKey("interval_mileage_$category")
@@ -34,15 +35,18 @@ class ConsumablePreferences @Inject constructor(
         private fun firstLaunchKey(carId: Long) = booleanPreferencesKey("first_launch_$carId")
     }
     
-    // Получить выбранные дополнительные категории
-    val selectedCategories: Flow<Set<String>> = dataStore.data.map { preferences ->
-        preferences[SELECTED_CATEGORIES] ?: emptySet()
+    /**
+     * Выбранные дополнительные категории машины. Раньше выбор был один на все машины — он и
+     * действует, пока у машины нет своего.
+     */
+    fun selectedCategories(carId: Long): Flow<Set<String>> = dataStore.data.map { preferences ->
+        preferences[selectedCategoriesKey(carId)] ?: preferences[SELECTED_CATEGORIES] ?: emptySet()
     }
     
     // Сохранить выбранные категории
-    suspend fun saveSelectedCategories(categories: Set<String>) {
+    suspend fun saveSelectedCategories(carId: Long, categories: Set<String>) {
         dataStore.edit { preferences ->
-            preferences[SELECTED_CATEGORIES] = categories
+            preferences[selectedCategoriesKey(carId)] = categories
         }
     }
     

@@ -50,6 +50,9 @@ abstract class BaseBackupWorker(
 
         /** Не чаще одного обновления уведомления в это время — при сотнях фото иначе перебор */
         private const val PROGRESS_THROTTLE_MS = 500L
+
+        /** Дольше одного файла с повторами: каждый следующий шаг отсчёт начинает заново */
+        private const val PROGRESS_TIMEOUT_MS = 20 * 60 * 1000L
     }
 
     /** Идентификатор итогового уведомления — у автоматического и ручного разные */
@@ -85,6 +88,13 @@ abstract class BaseBackupWorker(
             return Result.success()
         }
 
+        fun isNeeded() = !checksAutoBackupEnabled || BackupCatchUpPolicy.hasUnsavedChanges(
+            lastDataChange = prefs.getLong(BackupPrefs.KEY_LAST_CHANGE, 0L),
+            lastBackup = prefs.getLong(BackupPrefs.KEY_LAST_BACKUP, 0L),
+            now = System.currentTimeMillis()
+        )
+        if (!isNeeded()) return Result.success()
+
         val trigger = runCatching {
             enumValueOf<BackupTrigger>(inputData.getString(KEY_TRIGGER) ?: "")
         }.getOrDefault(BackupTrigger.AUTO)
@@ -92,17 +102,23 @@ abstract class BaseBackupWorker(
         promoteToForeground()
 
         val startedAt = System.currentTimeMillis()
-        val backupResult = cloudBackupManager.createBackup { progress ->
-            updateProgressNotification(progress)
+        val backupResult = try {
+            cloudBackupManager.createBackup(
+                stillNeeded = ::isNeeded,
+                onProgress = { progress -> updateProgressNotification(progress) }
+            )
+        } finally {
+            // И при остановке задачи системой: она обрывает работу исключением, и «Загрузка…»
+            // оставалась висеть, смахнуть её нельзя
+            notificationManager.cancel(PROGRESS_NOTIFICATION_ID)
         }
         val durationMs = System.currentTimeMillis() - startedAt
 
         return backupResult.fold(
             onSuccess = { info ->
-                // Момент снимка, а не конца заливки: правка, внесённая пока шла заливка,
-                // в копию не попала, и догоняющий бэкап должен считать её несохранённой
-                val savedUpTo = BackupCatchUpPolicy.savedUpTo(info.snapshotTakenAt, System.currentTimeMillis())
-                prefs.edit().putLong(BackupPrefs.KEY_LAST_BACKUP, savedUpTo).apply()
+                prefs.edit().remove(failuresKey).apply()
+                // Пока ждали своей очереди, всё сохранила другая копия
+                if (info == null) return@fold Result.success()
                 backupLogStore.record(
                     BackupLogEntry(
                         timestamp = System.currentTimeMillis(),
@@ -115,13 +131,16 @@ abstract class BaseBackupWorker(
                         durationMs = durationMs
                     )
                 )
-                notificationManager.cancel(PROGRESS_NOTIFICATION_ID)
                 showSuccessNotification()
                 Result.success()
             },
             onFailure = { error ->
                 val type = BackupErrorClassifier.classify(error)
-                val willRetry = BackupRetryPolicy.shouldRetry(type, runAttemptCount)
+                val failedBefore = failedAttempts(prefs.getString(failuresKey, null))
+                val willRetry = BackupRetryPolicy.shouldRetry(type, failedBefore)
+                prefs.edit().apply {
+                    if (willRetry) putString(failuresKey, "$id:${failedBefore + 1}") else remove(failuresKey)
+                }.apply()
                 // Шаг и хост нужны, чтобы отличить «недоступен загрузчик» от «нет интернета»
                 val network = error as? BackupNetworkException
                 backupLogStore.record(
@@ -141,7 +160,6 @@ abstract class BaseBackupWorker(
                         durationMs = durationMs
                     )
                 )
-                notificationManager.cancel(PROGRESS_NOTIFICATION_ID)
                 if (willRetry) {
                     // Молча: пользователю незачем знать про каждую промежуточную попытку
                     Result.retry()
@@ -152,6 +170,16 @@ abstract class BaseBackupWorker(
             }
         )
     }
+
+    private val failuresKey get() = BackupPrefs.KEY_FAILURES_PREFIX + resultNotificationId
+
+    /**
+     * Сколько раз эта задача уже не удалась. Прерванная системой (пропала сеть, кончилось время)
+     * попытка — не сбой: раньше прерывания съедали повторы, и первый же затык был последним.
+     */
+    private fun failedAttempts(stored: String?): Int =
+        stored?.takeIf { it.substringBeforeLast(':') == id.toString() }
+            ?.substringAfterLast(':')?.toIntOrNull() ?: 0
 
     // === Уведомления ===
 
@@ -205,6 +233,8 @@ abstract class BaseBackupWorker(
             .setContentText(progressText(progress))
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setOngoing(true)
+            // Процесс могут убить посреди заливки — тогда снять уведомление некому
+            .setTimeoutAfter(PROGRESS_TIMEOUT_MS)
             .apply {
                 if (progress is BackupProgress.UploadingMedia && progress.total > 0) {
                     setProgress(progress.total, progress.done, false)
@@ -230,6 +260,7 @@ abstract class BaseBackupWorker(
     }
 
     private fun updateProgressNotification(progress: BackupProgress) {
+        if (isStopped) return
         val now = System.currentTimeMillis()
         // Первое и последнее событие этапа важнее плавности: остальное режем по времени
         if (progress is BackupProgress.UploadingMedia &&

@@ -37,7 +37,7 @@ import com.carlog.util.FileHelper
 private const val PDF_MIME_TYPE = "application/pdf"
 
 /**
- * Вложения записи — фотографии и PDF в одном ряду.
+ * Вложения записи — фотографии и PDF в одном ряду. За один раз можно выбрать несколько.
  *
  * Один компонент на все формы: раньше каждый экран нёс свою копию «плитка плюс пикер»,
  * и поддержку PDF пришлось бы дописывать в пять мест по-разному. Файл копируется во
@@ -62,28 +62,22 @@ fun AttachmentsPicker(
     mainAttachment: String? = null,
     onImageClick: ((String) -> Unit)? = null
 ) {
-    val context = LocalContext.current
     var menuExpanded by remember { mutableStateOf(false) }
 
+    val saveImage = rememberAttachmentSaver(FileHelper::saveImageToInternalStorage, onAdd)
+    val savePdf = rememberAttachmentSaver(FileHelper::saveDocumentToInternalStorage, onAdd)
     val photoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri: Uri? ->
-        uri?.let { FileHelper.saveImageToInternalStorage(context, it)?.let(onAdd) }
+        contract = ActivityResultContracts.PickMultipleVisualMedia()
+    ) { uris: List<Uri> ->
+        saveImage(uris)
     }
 
     val pdfPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
-    ) { uri: Uri? ->
+        contract = ActivityResultContracts.GetMultipleContents()
+    ) { uris: List<Uri> ->
         // PDF копируем в хранилище так же, как фото: сырой content:// URI со временем
         // протухает и не попадает в бэкапы
-        uri?.let {
-            val saved = FileHelper.saveDocumentToInternalStorage(context, it)
-            if (saved != null) {
-                onAdd(saved)
-            } else {
-                Toast.makeText(context, R.string.attachment_save_failed, Toast.LENGTH_SHORT).show()
-            }
-        }
+        savePdf(uris)
     }
 
     val launchPhotoPicker = {
@@ -215,25 +209,19 @@ fun SingleAttachmentPicker(
     emptySize: Dp = 100.dp,
     filledSize: Dp = 150.dp
 ) {
-    val context = LocalContext.current
     var menuExpanded by remember { mutableStateOf(false) }
 
+    val saveImage = rememberAttachmentSaver(FileHelper::saveImageToInternalStorage, onSelected)
+    val savePdf = rememberAttachmentSaver(FileHelper::saveDocumentToInternalStorage, onSelected)
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
-        uri?.let { FileHelper.saveImageToInternalStorage(context, it)?.let(onSelected) }
+        saveImage(listOfNotNull(uri))
     }
     val pdfPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
-        uri?.let {
-            val saved = FileHelper.saveDocumentToInternalStorage(context, it)
-            if (saved != null) {
-                onSelected(saved)
-            } else {
-                Toast.makeText(context, R.string.attachment_save_failed, Toast.LENGTH_SHORT).show()
-            }
-        }
+        savePdf(listOfNotNull(uri))
     }
 
     Box(modifier = modifier) {

@@ -1,5 +1,11 @@
 package com.carlog.presentation.screens.fines
 
+import com.carlog.util.FormEdits
+import com.carlog.util.launchToEnd
+import com.carlog.util.toMoneyInput
+import com.carlog.util.restoredDraft
+import com.carlog.util.keepDraft
+import com.carlog.util.DraftFields
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -12,6 +18,9 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import com.carlog.R
+import com.carlog.util.UiText
+import com.carlog.util.toUiText
 
 /**
  * Форма добавления/редактирования оплаты платной дороги.
@@ -56,11 +65,11 @@ class AddTollPaymentViewModel @Inject constructor(
 
     // === Валидация ===
 
-    private val _amountError = MutableStateFlow<String?>(null)
-    val amountError: StateFlow<String?> = _amountError.asStateFlow()
+    private val _amountError = MutableStateFlow<UiText?>(null)
+    val amountError: StateFlow<UiText?> = _amountError.asStateFlow()
 
-    private val _saveError = MutableStateFlow<String?>(null)
-    val saveError: StateFlow<String?> = _saveError.asStateFlow()
+    private val _saveError = MutableStateFlow<UiText?>(null)
+    val saveError: StateFlow<UiText?> = _saveError.asStateFlow()
 
     private val _saveSuccess = MutableStateFlow(false)
     val saveSuccess: StateFlow<Boolean> = _saveSuccess.asStateFlow()
@@ -73,8 +82,16 @@ class AddTollPaymentViewModel @Inject constructor(
     private val _isSaving = MutableStateFlow(false)
     val isSaving: StateFlow<Boolean> = _isSaving.asStateFlow()
 
+    /** Есть ли что терять при выходе из формы */
+    val edits: FormEdits
+
     init {
-        if (paymentId != null) loadPayment(paymentId)
+        val draft = DraftFields().flows(_original, _date, _amount, _roadName, _notes)
+        val restored = draft.restore(savedStateHandle.restoredDraft())
+        edits = savedStateHandle.keepDraft {
+            draft.snapshot().takeUnless { _isSaving.value || (isEditMode && _original.value == null) }
+        }
+        if (paymentId != null && !restored) loadPayment(paymentId)
     }
 
     private fun loadPayment(id: Long) {
@@ -82,7 +99,7 @@ class AddTollPaymentViewModel @Inject constructor(
             tollPaymentRepository.getTollPaymentById(id).firstOrNull()?.let { loaded ->
                 _original.value = loaded
                 _date.value = loaded.date
-                _amount.value = loaded.amount.toString()
+                _amount.value = loaded.amount.toMoneyInput()
                 _roadName.value = loaded.roadName ?: ""
                 _notes.value = loaded.notes ?: ""
             }
@@ -117,22 +134,22 @@ class AddTollPaymentViewModel @Inject constructor(
     fun save() {
         if (_isSaving.value) return
         _isSaving.value = true
-        viewModelScope.launch {
+        viewModelScope.launchToEnd {
             try {
                 _saveError.value = null
 
                 // Запись ещё не догрузилась — вставка создала бы дубликат (правило 1)
                 val original = _original.value
-                if (isEditMode && original == null) return@launch
+                if (isEditMode && original == null) return@launchToEnd
 
                 val amountValue = _amount.value.toDecimalOrNull()
                 if (_amount.value.isBlank()) {
-                    _amountError.value = "Обязательное поле"
-                    return@launch
+                    _amountError.value = UiText(R.string.error_required_field)
+                    return@launchToEnd
                 }
                 if (amountValue == null || amountValue < 0) {
-                    _amountError.value = "Введите корректную сумму"
-                    return@launch
+                    _amountError.value = UiText(R.string.error_valid_amount)
+                    return@launchToEnd
                 }
 
                 val now = System.currentTimeMillis()
@@ -167,7 +184,7 @@ class AddTollPaymentViewModel @Inject constructor(
                 dataChangeNotifier.notifyDataChanged()
                 _saveSuccess.value = true
             } catch (e: Exception) {
-                _saveError.value = e.message ?: "Не удалось сохранить оплату"
+                _saveError.value = e.toUiText(R.string.error_save_failed)
             } finally {
                 if (!_saveSuccess.value) _isSaving.value = false
             }

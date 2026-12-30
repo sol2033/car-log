@@ -1,8 +1,11 @@
 package com.carlog.domain.model
 
+import com.carlog.util.toDecimalOrNull
 import com.carlog.util.DateUtils
 import com.carlog.util.toMileageOrNull
-import com.carlog.util.toDecimalOrNull
+import com.carlog.util.moneyInputError
+import com.carlog.R
+import com.carlog.util.UiText
 
 /**
  * Правила формы расходника: что именно спрашивать у пользователя для конкретной категории.
@@ -11,6 +14,16 @@ import com.carlog.util.toDecimalOrNull
  * внутри ТО) не расходятся в поведении: раньше диалог ТО требовал объём даже у фильтров.
  */
 object ConsumableFormRules {
+
+    /**
+     * Цена обязательна у новой записи. Сохранённая без цены (из ТО, старые «Шины» с ценой в
+     * «Колёсах») правится и без неё: иначе в ней нельзя было исправить даже пробег.
+     */
+    fun costError(cost: String, original: Consumable?): UiText? = when {
+        cost.isBlank() && original != null && original.cost == null -> null
+        cost.isBlank() || cost.toDecimalOrNull() == null -> UiText(R.string.error_required_field)
+        else -> moneyInputError(cost)
+    }
 
     /** Объём спрашиваем только у жидкостей: у фильтра или колодок литров не бывает */
     fun requiresVolume(category: String): Boolean =
@@ -46,8 +59,8 @@ object ConsumableFormRules {
     /**
      * Можно ли добавить позицию в ТО по введённым в диалоге строкам.
      *
-     * Интервал достаточно указать один: напоминание срабатывает по любому из них
-     * (аккумулятор — только срок, колодки — только пробег, так же и в `DEFAULT_INTERVALS`).
+     * Интервалы необязательны: выключить можно любой (аккумулятор — только срок, колодки — только
+     * пробег, так же и в `DEFAULT_INTERVALS`), а без обоих запись живёт без напоминаний.
      */
     fun canAdd(
         category: String,
@@ -59,11 +72,11 @@ object ConsumableFormRules {
     ): Boolean {
         if (category.isBlank()) return false
         if (requiresCustomName(category) && customName.isBlank()) return false
-        if (cost.toDecimalOrNull() == null) return false
-        if (requiresVolume(category) && volume.toDecimalOrNull() == null) return false
+        if (cost.isBlank() || moneyInputError(cost) != null) return false
+        if (requiresVolume(category) && CarFormRules.volumeError(volume, required = true) != null) return false
+        // Второй интервал с опечаткой («10.000») раньше молча терялся: хватало одного верного
         if (supportsReminders(category) &&
-            parseInterval(intervalMileage) == null &&
-            parseInterval(intervalDays) == null
+            (intervalError(intervalMileage) != null || intervalError(intervalDays) != null)
         ) return false
         return true
     }
@@ -76,8 +89,8 @@ object ConsumableFormRules {
     fun parseInterval(raw: String): Int? = raw.toMileageOrNull()?.takeIf { it > 0 }
 
     /** Ошибка необязательного поля интервала: пусто — можно, иначе целое число больше нуля */
-    fun intervalError(raw: String): String? =
-        if (raw.isBlank() || parseInterval(raw) != null) null else "Введите целое число больше нуля"
+    fun intervalError(raw: String): UiText? =
+        if (raw.isBlank() || parseInterval(raw) != null) null else UiText(R.string.error_positive_whole)
 
     /**
      * Объём, который подставить в новую карточку жидкости: из последней карточки той же

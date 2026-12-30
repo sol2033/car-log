@@ -1,6 +1,10 @@
 package com.carlog.presentation.screens.accidents
 
+import com.carlog.presentation.components.rememberExitGuard
+import com.carlog.presentation.components.severityLabel
+import com.carlog.domain.model.AccidentSeverity
 import com.carlog.util.PickerDates
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
 import android.net.Uri
@@ -25,8 +29,13 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import coil.compose.AsyncImage
 import com.carlog.R
+import com.carlog.presentation.components.ErrorText
+import com.carlog.presentation.components.rememberTapSource
+import com.carlog.presentation.components.FormError
 import java.text.SimpleDateFormat
 import java.util.*
+import com.carlog.util.UiText
+import com.carlog.presentation.components.text
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -43,14 +52,17 @@ fun AddAccidentScreen(
         }
     }
     
+    val exit = rememberExitGuard(viewModel.edits, onNavigateBack)
+
     Scaffold(
+        modifier = exit.modifier,
         topBar = {
             TopAppBar(
                 title = {
                     Text(if (accidentId != null) stringResource(R.string.edit_accident) else stringResource(R.string.add_accident))
                 },
                 navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
+                    IconButton(onClick = exit.leave) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
                     }
                 },
@@ -100,7 +112,7 @@ fun AddAccidentScreen(
                 modifier = Modifier.fillMaxWidth(),
                 minLines = 3,
                 isError = state.damageDescriptionError != null,
-                supportingText = state.damageDescriptionError?.let { { Text(it) } }
+                supportingText = state.damageDescriptionError?.let { { ErrorText(it) } }
             )
             
             // Серьезность
@@ -197,6 +209,16 @@ fun AddAccidentScreen(
                 minLines = 3
             )
             
+            // Подсказка у самой кнопки: поле с ошибкой обычно выше края экрана,
+            // и нажатие выглядело как «ничего не происходит»
+            if (state.hasFieldErrors) {
+                Text(
+                    text = stringResource(R.string.form_has_errors),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+
             // Кнопка сохранения
             Button(
                 onClick = viewModel::saveAccident,
@@ -209,18 +231,12 @@ fun AddAccidentScreen(
                         color = MaterialTheme.colorScheme.onPrimary
                     )
                 } else {
-                    Text(if (accidentId != null) "Сохранить изменения" else "Добавить ДТП")
+                    Text(if (accidentId != null) stringResource(R.string.save_changes) else stringResource(R.string.add_accident))
                 }
             }
             
             // Ошибка
-            state.error?.let { error ->
-                Text(
-                    text = error,
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall
-                )
-            }
+            FormError(state.error)
         }
     }
 }
@@ -230,7 +246,7 @@ fun AddAccidentScreen(
 private fun DateAndMileageSection(
     date: Long,
     mileage: String,
-    mileageError: String?,
+    mileageError: UiText?,
     onDateChange: (Long) -> Unit,
     onMileageChange: (String) -> Unit
 ) {
@@ -246,10 +262,11 @@ private fun DateAndMileageSection(
             onValueChange = {},
             label = { Text(stringResource(R.string.accident_date)) },
             readOnly = true,
+            interactionSource = rememberTapSource { showDatePicker = true },
             modifier = Modifier.weight(1f),
             trailingIcon = {
                 IconButton(onClick = { showDatePicker = true }) {
-                    Icon(Icons.Default.DateRange, "Выбрать дату")
+                    Icon(Icons.Default.DateRange, stringResource(R.string.select_date))
                 }
             }
         )
@@ -258,11 +275,10 @@ private fun DateAndMileageSection(
         OutlinedTextField(
             value = mileage,
             onValueChange = onMileageChange,
-            label = { Text(stringResource(R.string.mileage)) },
+            label = { Text(stringResource(R.string.mileage_km)) },
             modifier = Modifier.weight(1f),
             isError = mileageError != null,
-            supportingText = mileageError?.let { { Text(it) } },
-            suffix = { Text(stringResource(R.string.km)) },
+            supportingText = mileageError?.let { { ErrorText(it) } },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             singleLine = true
         )
@@ -277,7 +293,7 @@ private fun DateAndMileageSection(
                     datePickerState.selectedDateMillis?.let { onDateChange(PickerDates.fromPicker(it, date)) }
                     showDatePicker = false
                 }) {
-                    Text("OK")
+                    Text(stringResource(R.string.ok))
                 }
             },
             dismissButton = {
@@ -291,8 +307,9 @@ private fun DateAndMileageSection(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SeveritySection(
+internal fun SeveritySection(
     severity: String,
     onSeverityChange: (String) -> Unit
 ) {
@@ -303,22 +320,17 @@ private fun SeveritySection(
             fontWeight = FontWeight.Bold
         )
         
-        val severities = listOf(
-            stringResource(R.string.severity_minor),
-            stringResource(R.string.severity_moderate),
-            stringResource(R.string.severity_serious),
-            stringResource(R.string.severity_total)
-        )
-        
-        Row(
+        // С переносом: четыре чипа на узком экране в строку не помещались, и последний,
+        // «Тотальная», оказывался за краем
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            severities.forEach { sev ->
+            AccidentSeverity.ALL.forEach { sev ->
                 FilterChip(
-                    selected = severity == sev,
+                    selected = AccidentSeverity.normalize(severity) == sev,
                     onClick = { onSeverityChange(sev) },
-                    label = { Text(sev) }
+                    label = { Text(severityLabel(sev)) }
                 )
             }
         }
@@ -345,7 +357,10 @@ private fun UserRoleSection(
                 selected = !isUserAtFault,
                 onClick = { onToggle(false) }
             )
-            Text(stringResource(R.string.i_am_victim), modifier = Modifier.padding(start = 8.dp))
+            Text(
+                stringResource(R.string.i_am_victim),
+                modifier = Modifier.clickable { onToggle(false) }.padding(start = 8.dp, top = 12.dp, bottom = 12.dp)
+            )
             
             Spacer(modifier = Modifier.width(16.dp))
             
@@ -353,7 +368,10 @@ private fun UserRoleSection(
                 selected = isUserAtFault,
                 onClick = { onToggle(true) }
             )
-            Text(stringResource(R.string.i_am_at_fault), modifier = Modifier.padding(start = 8.dp))
+            Text(
+                stringResource(R.string.i_am_at_fault),
+                modifier = Modifier.clickable { onToggle(true) }.padding(start = 8.dp, top = 12.dp, bottom = 12.dp)
+            )
         }
     }
 }

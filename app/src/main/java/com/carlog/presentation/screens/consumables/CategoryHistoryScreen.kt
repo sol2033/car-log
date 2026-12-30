@@ -1,5 +1,6 @@
 package com.carlog.presentation.screens.consumables
 
+import com.carlog.presentation.components.storedLabel
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -15,10 +16,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.compose.ui.text.style.TextOverflow
 import com.carlog.R
+import com.carlog.util.formatNumber
+import com.carlog.util.formatCurrency
 import com.carlog.domain.model.Consumable
 import java.text.SimpleDateFormat
 import java.util.*
+import com.carlog.presentation.components.text
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -35,7 +40,7 @@ fun CategoryHistoryScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(category) },
+                title = { Text(storedLabel(category), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
@@ -43,7 +48,7 @@ fun CategoryHistoryScreen(
                 },
                 actions = {
                     IconButton(onClick = { showSortMenu = true }) {
-                        Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Сортировка")
+                        Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = stringResource(R.string.sort_action))
                     }
                     
                     DropdownMenu(
@@ -116,7 +121,7 @@ fun CategoryHistoryScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "История пуста",
+                            text = stringResource(R.string.history_empty),
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -146,7 +151,7 @@ fun CategoryHistoryScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = state.message,
+                        text = state.message.text(),
                         color = MaterialTheme.colorScheme.error
                     )
                 }
@@ -200,7 +205,7 @@ fun HistoryConsumableCard(
                     }
                     consumable.articleNumber?.let {
                         Text(
-                            text = "Артикул: $it",
+                            text = stringResource(R.string.article_value, it),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -208,7 +213,7 @@ fun HistoryConsumableCard(
                 }
                 consumable.cost?.let {
                     Text(
-                        text = "$it ₽",
+                        text = formatCurrency(it),
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.Bold
@@ -224,12 +229,12 @@ fun HistoryConsumableCard(
             ) {
                 Column {
                     Text(
-                        text = "Установлен",
+                        text = stringResource(R.string.report_col_installed),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = "${consumable.installationMileage} км",
+                        text = stringResource(R.string.value_km, formatNumber(consumable.installationMileage)),
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium
                     )
@@ -243,12 +248,12 @@ fun HistoryConsumableCard(
                 consumable.replacementMileage?.let { replacementMileage ->
                     Column(horizontalAlignment = Alignment.End) {
                         Text(
-                            text = "Заменен",
+                            text = stringResource(R.string.replaced_value),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = "$replacementMileage км",
+                            text = stringResource(R.string.value_km, formatNumber(replacementMileage)),
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Medium
                         )
@@ -266,7 +271,7 @@ fun HistoryConsumableCard(
             if (consumable.replacementMileage != null) {
                 val used = consumable.replacementMileage - consumable.installationMileage
                 Text(
-                    text = "Использовано: $used км",
+                    text = stringResource(R.string.used_km, used),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.tertiary,
                     fontWeight = FontWeight.Medium

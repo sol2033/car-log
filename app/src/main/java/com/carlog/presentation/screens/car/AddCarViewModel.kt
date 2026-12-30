@@ -1,5 +1,11 @@
 package com.carlog.presentation.screens.car
 
+import com.carlog.util.FormEdits
+import com.carlog.domain.model.CarOptions
+import com.carlog.util.toDecimalInput
+import com.carlog.util.existingFiles
+import com.carlog.util.restoredDraft
+import com.carlog.util.keepDraft
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -13,6 +19,7 @@ import com.carlog.domain.model.OilConsumptionCalculator
 import com.carlog.presentation.components.orphanPhotosToDelete
 import com.carlog.util.Attachments
 import com.carlog.util.FileHelper
+import com.carlog.util.FormSave
 import com.carlog.domain.model.BreakdownFormRules
 import com.carlog.util.toDecimalOrNull
 import com.carlog.util.toMileageOrNull
@@ -21,8 +28,12 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import com.carlog.R
+import com.carlog.util.UiText
+import com.carlog.util.toUiText
 
 data class AddCarState(
     val carId: Long? = null,
@@ -68,17 +79,19 @@ data class AddCarState(
     /** Фото, на которые ссылается сохранённая запись: при отмене они должны уцелеть */
     val originalPhotos: Set<String> = emptySet(),
 
-    val brandError: String? = null,
-    val modelError: String? = null,
-    val fuelTypeError: String? = null,
-    val mileageError: String? = null,
-    val purchaseDateError: String? = null,
-    val purchaseMileageError: String? = null,
-    val purchasePriceError: String? = null,
-    val tankVolumeError: String? = null,
-    val gasTankVolumeError: String? = null,
-    val oilDipstickVolumeError: String? = null,
-    val engineVolumeError: String? = null,
+    val brandError: UiText? = null,
+    val modelError: UiText? = null,
+    val yearError: UiText? = null,
+    val fuelTypeError: UiText? = null,
+    val mileageError: UiText? = null,
+    val purchaseDateError: UiText? = null,
+    val purchaseMileageError: UiText? = null,
+    val purchasePriceError: UiText? = null,
+    val tankVolumeError: UiText? = null,
+    val gasTankVolumeError: UiText? = null,
+    val gasTypeError: UiText? = null,
+    val oilDipstickVolumeError: UiText? = null,
+    val engineVolumeError: UiText? = null,
     
     val isLoading: Boolean = false,
     val isSaving: Boolean = false,
@@ -89,8 +102,12 @@ data class AddCarState(
      * запуске синхронизация возвращала прежний максимум по записям.
      */
     val lowerMileageConfirmation: LowerMileageConfirmation? = null,
-    val error: String? = null
-)
+    val error: UiText? = null
+) : java.io.Serializable {
+    /** Показывать ли в форме объём масляного щупа */
+    val showsOilDipstick: Boolean
+        get() = oilConsumptionEnabled && fuelType != "Электро"
+}
 
 @HiltViewModel
 class AddCarViewModel @Inject constructor(
@@ -103,9 +120,24 @@ class AddCarViewModel @Inject constructor(
     private val _state = MutableStateFlow(AddCarState())
     val state: StateFlow<AddCarState> = _state.asStateFlow()
     
+    /** Есть ли что терять при выходе из формы */
+    val edits: FormEdits
+
     init {
         val carId = savedStateHandle.get<Long>("carId")
-        if (carId != null && carId != -1L) {
+        val editedId = carId?.takeIf { it != -1L }
+        val draft = savedStateHandle.restoredDraft<AddCarState>()
+        edits = savedStateHandle.keepDraft(::typedIn) {
+            _state.value.takeIf { !it.isSaving && !it.isSaved && it.carId == editedId }
+                ?.copy(isLoading = false, lowerMileageConfirmation = null, error = null)
+        }
+        if (draft != null) {
+            val photos = draft.photosPaths.existingFiles(draft.originalPhotos)
+            _state.value = draft.copy(
+                photosPaths = photos,
+                mainPhotoPath = draft.mainPhotoPath?.let { Attachments.nextMainPhoto(photos, it) }
+            )
+        } else if (carId != null && carId != -1L) {
             loadCar(carId)
         }
         viewModelScope.launch {
@@ -120,62 +152,63 @@ class AddCarViewModel @Inject constructor(
             try {
                 _state.value = _state.value.copy(isLoading = true, error = null)
                 
-                carRepository.getCarById(carId).collect { car ->
-                    if (car != null) {
-                        _state.value = AddCarState(
-                            carId = car.id,
-                            original = car,
-                            brand = car.brand,
-                            model = car.model,
-                            year = car.year?.toString() ?: "",
-                            color = car.color ?: "",
-                            licensePlate = car.licensePlate ?: "",
-                            vin = car.vin ?: "",
-                            engineModel = car.engineModel ?: "",
-                            engineVolume = car.engineVolume?.toString() ?: "",
-                            transmissionType = car.transmissionType ?: "",
-                            driveType = car.driveType ?: "",
-                            bodyType = car.bodyType ?: "",
-                            fuelType = car.fuelType,
-                            hasGasEquipment = car.hasGasEquipment,
-                            gasType = car.gasType,
-                            tankVolume = car.tankVolume?.let(::formatVolume) ?: "",
-                            gasTankVolume = car.gasTankVolume?.let(::formatVolume) ?: "",
-                            oilDipstickVolume = car.oilDipstickVolume
-                                ?.takeIf { !car.oilDipstickVolumeIsGuess }?.let(::formatVolume) ?: "",
-                            oilDipstickVolumeUnknown = car.oilDipstickVolumeIsGuess,
-                            oilConsumptionEnabled = _state.value.oilConsumptionEnabled,
-                            currentMileage = car.currentMileage.toString(),
-                            purchaseMileage = car.purchaseMileage?.toString() ?: "",
-                            purchaseDate = car.purchaseDate?.let {
-                                val calendar = java.util.Calendar.getInstance()
-                                calendar.timeInMillis = it
-                                String.format("%02d.%02d.%04d",
-                                    calendar.get(java.util.Calendar.DAY_OF_MONTH),
-                                    calendar.get(java.util.Calendar.MONTH) + 1,
-                                    calendar.get(java.util.Calendar.YEAR)
-                                )
-                            } ?: "",
-                            purchaseDateMillis = car.purchaseDate,
-                            purchasePrice = car.purchasePrice?.toMoneyInput() ?: "",
-                            photosPaths = car.photosPaths ?: emptyList(),
-                            mainPhotoPath = car.mainPhotoPath,
-                            touchedPhotos = (car.photosPaths ?: emptyList()).toSet(),
-                            originalPhotos = (car.photosPaths ?: emptyList()).toSet(),
-                            notes = car.notes ?: "",
-                            isLoading = false
-                        )
-                    } else {
-                        _state.value = _state.value.copy(
-                            isLoading = false,
-                            error = "Автомобиль не найден"
-                        )
-                    }
+                // Один раз, а не подпиской: любое обновление машины (в том числе наше же
+                // сохранение) пересобирало форму и сбрасывало введённое и признак «сохранено»
+                val car = carRepository.getCarById(carId).firstOrNull()
+                if (car != null) {
+                    _state.value = AddCarState(
+                        carId = car.id,
+                        original = car,
+                        brand = car.brand,
+                        model = car.model,
+                        year = car.year?.toString() ?: "",
+                        color = car.color ?: "",
+                        licensePlate = car.licensePlate ?: "",
+                        vin = car.vin ?: "",
+                        engineModel = car.engineModel ?: "",
+                        engineVolume = car.engineVolume?.toDecimalInput() ?: "",
+                        transmissionType = car.transmissionType ?: "",
+                        driveType = car.driveType ?: "",
+                        bodyType = car.bodyType ?: "",
+                        fuelType = car.fuelType,
+                        hasGasEquipment = car.hasGasEquipment && car.fuelType != CarOptions.ELECTRIC,
+                        gasType = car.gasType.takeIf { car.fuelType != CarOptions.ELECTRIC },
+                        tankVolume = car.tankVolume?.let(::formatVolume) ?: "",
+                        gasTankVolume = car.gasTankVolume?.let(::formatVolume) ?: "",
+                        oilDipstickVolume = car.oilDipstickVolume
+                            ?.takeIf { !car.oilDipstickVolumeIsGuess }?.let(::formatVolume) ?: "",
+                        oilDipstickVolumeUnknown = car.oilDipstickVolumeIsGuess,
+                        oilConsumptionEnabled = _state.value.oilConsumptionEnabled,
+                        currentMileage = car.currentMileage.toString(),
+                        purchaseMileage = car.purchaseMileage?.toString() ?: "",
+                        purchaseDate = car.purchaseDate?.let {
+                            val calendar = java.util.Calendar.getInstance()
+                            calendar.timeInMillis = it
+                            String.format("%02d.%02d.%04d",
+                                calendar.get(java.util.Calendar.DAY_OF_MONTH),
+                                calendar.get(java.util.Calendar.MONTH) + 1,
+                                calendar.get(java.util.Calendar.YEAR)
+                            )
+                        } ?: "",
+                        purchaseDateMillis = car.purchaseDate,
+                        purchasePrice = car.purchasePrice?.toMoneyInput() ?: "",
+                        photosPaths = car.photosPaths ?: emptyList(),
+                        mainPhotoPath = car.mainPhotoPath,
+                        touchedPhotos = (car.photosPaths ?: emptyList()).toSet(),
+                        originalPhotos = (car.photosPaths ?: emptyList()).toSet(),
+                        notes = car.notes ?: "",
+                        isLoading = false
+                    )
+                } else {
+                    _state.value = _state.value.copy(
+                        isLoading = false,
+                        error = UiText(R.string.error_car_not_found)
+                    )
                 }
             } catch (e: Exception) {
                 _state.value = _state.value.copy(
                     isLoading = false,
-                    error = e.message
+                    error = e.toUiText(R.string.error_loading)
                 )
             }
         }
@@ -196,7 +229,7 @@ class AddCarViewModel @Inject constructor(
     }
     
     fun updateYear(year: String) {
-        _state.value = _state.value.copy(year = year)
+        _state.value = _state.value.copy(year = year, yearError = null)
     }
     
     fun updateColor(color: String) {
@@ -236,6 +269,8 @@ class AddCarViewModel @Inject constructor(
             fuelType = fuelType,
             fuelTypeError = if (fuelType.isNotBlank()) null else _state.value.fuelTypeError
         )
+        // Газа у электромобиля нет, а переключатель у него скрыт
+        if (fuelType == CarOptions.ELECTRIC) updateHasGasEquipment(false)
     }
     
     fun updateHasGasEquipment(hasGas: Boolean) {
@@ -246,7 +281,7 @@ class AddCarViewModel @Inject constructor(
     }
     
     fun updateGasType(gasType: String) {
-        _state.value = _state.value.copy(gasType = gasType)
+        _state.value = _state.value.copy(gasType = gasType, gasTypeError = null)
     }
     
     fun updateTankVolume(volume: String) {
@@ -273,7 +308,7 @@ class AddCarViewModel @Inject constructor(
     }
     
     fun updatePurchaseMileage(mileage: String) {
-        _state.value = _state.value.copy(purchaseMileage = mileage)
+        _state.value = _state.value.copy(purchaseMileage = mileage, purchaseMileageError = null)
     }
     
     fun updatePurchasePrice(price: String) {
@@ -349,11 +384,12 @@ class AddCarViewModel @Inject constructor(
         if (currentState.isSaving || currentState.isSaved) return
         
         // Validation
-        val brandError = if (currentState.brand.isBlank()) "Обязательное поле" else null
-        val modelError = if (currentState.model.isBlank()) "Обязательное поле" else null
-        val fuelTypeError = if (currentState.fuelType.isBlank()) "Обязательное поле" else null
+        val brandError = if (currentState.brand.isBlank()) UiText(R.string.error_required_field) else null
+        val modelError = if (currentState.model.isBlank()) UiText(R.string.error_required_field) else null
+        val yearError = CarFormRules.yearError(currentState.year)
+        val fuelTypeError = if (currentState.fuelType.isBlank()) UiText(R.string.error_required_field) else null
         val mileageError = BreakdownFormRules.mileageError(currentState.currentMileage)
-        val purchaseDateError = if (currentState.purchaseDateMillis == null) "Обязательное поле" else null
+        val purchaseDateError = if (currentState.purchaseDateMillis == null) UiText(R.string.error_required_field) else null
         // Пробег покупки уходил в toIntOrNull и при нечисловом значении молча становился
         // null — а без него статистика не может считать средний пробег в день
         val purchaseMileageError = BreakdownFormRules.mileageError(currentState.purchaseMileage)
@@ -362,28 +398,37 @@ class AddCarViewModel @Inject constructor(
         // и статистика сама попросит его указать
         val isNewCar = currentState.carId == null
         val tankVolumeError = CarFormRules.volumeError(currentState.tankVolume, required = isNewCar)
+        // Без типа газа в форме заправки газа не будет вовсе
+        val gasTypeError = if (currentState.hasGasEquipment && currentState.gasType.isNullOrBlank()) {
+            UiText(R.string.error_required_field)
+        } else null
         val gasTankVolumeError = if (currentState.hasGasEquipment) {
             CarFormRules.volumeError(currentState.gasTankVolume, required = isNewCar)
         } else null
-        val oilDipstickVolumeError = if (currentState.oilDipstickVolumeUnknown) null
+        // Поля щупа у электромобиля и при выключенном учёте масла нет — ошибку было бы не увидеть
+        val oilDipstickVolumeError = if (
+            currentState.oilDipstickVolumeUnknown || !currentState.showsOilDipstick
+        ) null
             else CarFormRules.volumeError(currentState.oilDipstickVolume, required = false)
         // Объём двигателя разбирался через toDoubleOrNull: «1,6» с русской раскладки молча
         // сохранялся как «не указан», а при правке машины стирал уже записанный объём
         val engineVolumeError = CarFormRules.volumeError(currentState.engineVolume, required = false)
         val purchasePriceError = CarFormRules.purchasePriceError(currentState.purchasePrice)
 
-        if (brandError != null || modelError != null || fuelTypeError != null || mileageError != null || purchaseDateError != null || purchaseMileageError != null ||
-            tankVolumeError != null || gasTankVolumeError != null || oilDipstickVolumeError != null ||
+        if (brandError != null || modelError != null || yearError != null || fuelTypeError != null || mileageError != null || purchaseDateError != null || purchaseMileageError != null ||
+            tankVolumeError != null || gasTankVolumeError != null || gasTypeError != null || oilDipstickVolumeError != null ||
             engineVolumeError != null || purchasePriceError != null) {
             _state.value = currentState.copy(
                 brandError = brandError,
                 modelError = modelError,
+                yearError = yearError,
                 fuelTypeError = fuelTypeError,
                 mileageError = mileageError,
                 purchaseDateError = purchaseDateError,
                 purchaseMileageError = purchaseMileageError,
                 tankVolumeError = tankVolumeError,
                 gasTankVolumeError = gasTankVolumeError,
+                gasTypeError = gasTypeError,
                 oilDipstickVolumeError = oilDipstickVolumeError,
                 engineVolumeError = engineVolumeError,
                 purchasePriceError = purchasePriceError
@@ -412,7 +457,7 @@ class AddCarViewModel @Inject constructor(
                         )
                     )
                 } catch (e: Exception) {
-                    _state.value = _state.value.copy(isSaving = false, error = e.message)
+                    _state.value = _state.value.copy(isSaving = false, error = e.toUiText(R.string.error_save_failed))
                 }
             }
             return
@@ -420,7 +465,7 @@ class AddCarViewModel @Inject constructor(
 
         // Флаг ставится до запуска корутины: внутри неё он появлялся бы с задержкой диспетчера
         _state.value = currentState.copy(isSaving = true, error = null, lowerMileageConfirmation = null)
-        viewModelScope.launch {
+        formSave.launch(viewModelScope) {
             try {
                 
                 val currentTime = System.currentTimeMillis()
@@ -444,7 +489,7 @@ class AddCarViewModel @Inject constructor(
                     val car = original.copy(
                         brand = currentState.brand,
                         model = currentState.model,
-                        year = currentState.year.toIntOrNull(),
+                        year = currentState.year.trim().toIntOrNull(),
                         color = currentState.color.ifBlank { null },
                         licensePlate = currentState.licensePlate.ifBlank { null },
                         vin = currentState.vin.ifBlank { null },
@@ -469,18 +514,19 @@ class AddCarViewModel @Inject constructor(
                         notes = currentState.notes.ifBlank { null },
                         updatedAt = currentTime
                     )
-                    carRepository.updateCar(car)
                     if (lowersMileage) {
                         // Пробег — максимум по записям: без «прижатия» записей синхронизация
                         // при следующем запуске вернула бы прежнее значение
-                        carRepository.lowerMileageWithRecords(car.id, currentMileage)
+                        carRepository.updateCarLoweringMileage(car)
+                    } else {
+                        carRepository.updateCar(car)
                     }
                 } else {
                     // Insert new car
                     val car = Car(
                         brand = currentState.brand,
                         model = currentState.model,
-                        year = currentState.year.toIntOrNull(),
+                        year = currentState.year.trim().toIntOrNull(),
                         color = currentState.color.ifBlank { null },
                         licensePlate = currentState.licensePlate.ifBlank { null },
                         vin = currentState.vin.ifBlank { null },
@@ -531,13 +577,16 @@ class AddCarViewModel @Inject constructor(
                 _state.value = _state.value.copy(
                     isSaving = false,
                     lowerMileageConfirmation = null,
-                    error = e.message
+                    error = e.toUiText(R.string.error_save_failed)
                 )
             }
         }
     }
 
-    override fun onCleared() {
+    /** Сохранение доводится до конца и после ухода с экрана — см. [FormSave] */
+    private val formSave = FormSave { deleteUnsavedFiles() }
+
+    private fun deleteUnsavedFiles() {
         // Ушли, не сохранив: снимки, выбранные в этот заход, никому не принадлежат.
         // Эталон при отмене — исходный набор записи, а не то, что осталось в форме,
         // поэтому убранное, но сохранённое в БД фото уцелеет
@@ -547,6 +596,10 @@ class AddCarViewModel @Inject constructor(
                 orphanPhotosToDelete(current.touchedPhotos, current.originalPhotos)
             )
         }
+    }
+
+    override fun onCleared() {
+        formSave.onCleared()
         super.onCleared()
     }
 }
@@ -554,3 +607,21 @@ class AddCarViewModel @Inject constructor(
 /** 50.0 → «50», 42.5 → «42.5»: без хвостового «.0» в поле формы */
 private fun formatVolume(value: Double): String =
     if (value % 1.0 == 0.0) value.toLong().toString() else value.toString()
+
+/** Введённое человеком — без ошибок и служебных полей, см. [FormEdits] */
+private fun typedIn(state: AddCarState) = state.copy(
+    brandError = null,
+    modelError = null,
+    yearError = null,
+    fuelTypeError = null,
+    mileageError = null,
+    purchaseDateError = null,
+    purchaseMileageError = null,
+    purchasePriceError = null,
+    tankVolumeError = null,
+    gasTankVolumeError = null,
+    gasTypeError = null,
+    oilDipstickVolumeError = null,
+    engineVolumeError = null,
+    touchedPhotos = emptySet()
+)

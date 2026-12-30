@@ -45,7 +45,8 @@ object CostLedger {
         }
 
         // Доливы масла — расходы на ТО, как в общей статистике
-        val consumables = source.consumables + source.oilTopUps.map(OilConsumptionCalculator::asCostEntry)
+        val consumables = source.consumables + source.oilTopUps.map(OilConsumptionCalculator::asCostEntry) +
+            WheelRules.costEntries(source.wheelItems)
         val countedPartIds = (source.breakdowns.flatMap { it.installedPartIds.orEmpty() } +
             source.accidents.flatMap { it.installedPartIds.orEmpty() }).toSet()
         val partsById = source.parts.associateBy { it.id }
@@ -84,7 +85,7 @@ object CostLedger {
             }
         }
 
-        source.refuelings.forEach { add(it.date, CostCategory.FUEL, it.totalCost, it.mileage) }
+        source.refuelings.forEach { add(it.date, CostCategory.FUEL, it.spentCost, it.mileage) }
         source.expenses.forEach { add(it.date, CostCategory.OTHER, it.cost, it.mileage) }
         source.documents.forEach { add(it.startDate ?: it.createdAt, CostCategory.DOCUMENTS, it.cost) }
         source.fines.forEach { add(it.date, CostCategory.FINES, it.paidCost) }
@@ -109,6 +110,7 @@ object CostLedger {
             source.expenses.forEach { add(DateUtils.toLocalDate(it.date) to it.mileage) }
             source.accidents.forEach { add(DateUtils.toLocalDate(it.date) to it.mileage) }
             source.oilTopUps.forEach { add(DateUtils.toLocalDate(it.date) to it.mileage) }
+            source.wheelItems.forEach { add(DateUtils.toLocalDate(it.purchaseDate) to it.purchaseMileage) }
             // Текущий пробег машины — на сегодня: его могли обновить вручную позже всех записей
             if (car != null) add(today to car.currentMileage)
         }

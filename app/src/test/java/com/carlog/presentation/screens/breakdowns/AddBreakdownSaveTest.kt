@@ -86,7 +86,7 @@ class AddBreakdownSaveTest {
         Dispatchers.setMain(dispatcher)
         every { carRepository.getCarById(1) } returns flowOf(car)
         coEvery { carRepository.getCarByIdOnce(1) } returns car
-        every { consumablePreferences.selectedCategories } returns flowOf(emptySet())
+        every { consumablePreferences.selectedCategories(any()) } returns flowOf(emptySet())
         every { nameSuggestionRepository.serviceNameSuggestions(any()) } returns flowOf(emptyList())
         every { appPreferences.oilConsumptionEnabled } returns flowOf(true)
         every { breakdownRepository.getBreakdownById(5) } returns flowOf(maintenance)
@@ -115,6 +115,45 @@ class AddBreakdownSaveTest {
             breakdownId?.let { put("breakdownId", it) }
         })
     )
+
+    /** BUG-250: удалили последнюю позицию, перешли на «общую сумму» — в ней оставалась цена удалённой */
+    @Test
+    fun `общая сумма следует за списком запчастей и работ`() = runTest(dispatcher) {
+        val vm = viewModel()
+        advanceUntilIdle()
+        val part = com.carlog.presentation.components.EventPart(name = "Стойка", price = 3_000.0)
+        val work = com.carlog.domain.model.WorkItem(name = "Замена", cost = 1_000.0)
+        vm.toggleUseGeneralPartsCost(false); vm.addPart(part); vm.addPart(part)
+        vm.addWorkItem(work); vm.addWorkItem(work)
+        vm.removePart(1); vm.removeWorkItem(1)
+        assertEquals("3000" to "1000", vm.state.value.partsCost to vm.state.value.serviceCost)
+        vm.updatePart(0, part.copy(price = 500.0)); vm.updateWorkItem(0, work.copy(cost = 200.0))
+        assertEquals("500" to "200", vm.state.value.partsCost to vm.state.value.serviceCost)
+        vm.removePart(0); vm.removeWorkItem(0)
+        assertEquals("" to "", vm.state.value.partsCost to vm.state.value.serviceCost)
+    }
+
+    @Test
+    fun `тип запчастей общей суммой выбирается и рядом с расходниками`() = runTest(dispatcher) {
+        val vm = viewModel(breakdownId = 5)
+        advanceUntilIdle()
+        assertNull("запчастей нет — спрашивать не о чем", vm.state.value.generalPartsType)
+
+        vm.updatePartsCost("20000")
+        assertEquals("тип не выбран — ремонт", MaintenanceType.REPAIR, vm.state.value.generalPartsType)
+        vm.updateMaintenanceType(MaintenanceType.MODIFICATION)
+        assertEquals(
+            listOf(MaintenanceType.SCHEDULED_SERVICE, MaintenanceType.MODIFICATION), vm.state.value.eventTypes
+        )
+        vm.saveBreakdown()
+        advanceUntilIdle()
+        coVerify {
+            breakdownRepository.updateBreakdown(match { it.maintenanceType == "MODIFICATION" && it.partsCost == 23_000.0 })
+        }
+
+        vm.toggleUseGeneralPartsCost(false)
+        assertNull("у запчастей из списка тип свой", vm.state.value.generalPartsType)
+    }
 
     /** Второе нажатие, пока кнопка ещё не погасла, вставляло второе событие */
     @Test
@@ -238,5 +277,90 @@ class AddBreakdownSaveTest {
         assertEquals("", formatResidualPartsCost(-500.0))
         assertEquals("", formatResidualPartsCost(0.001))
         assertEquals("700", formatResidualPartsCost(700.0))
+    }
+
+    /** Регрессия BUG-004: ошибка в скрытом поле не давала сохранить, а сумма работ сохранялась */
+    @Test
+    fun `гарантийный ремонт сохраняется без стоимости работ`() = runTest(dispatcher) {
+        val vm = viewModel()
+        advanceUntilIdle()
+        vm.updateMaintenanceType(MaintenanceType.REPAIR)
+        vm.updateTitle("Ремонт")
+        vm.updateDescription("Стучит подвеска")
+        vm.toggleServiceMaintenance(true)
+        vm.toggleUseGeneralServiceCost(true)
+        vm.updateServiceCost("-5000")
+        vm.toggleWarrantyRepair(true)
+        vm.saveBreakdown()
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) {
+            breakdownRepository.insertBreakdown(match {
+                it.isWarrantyRepair && (it.serviceCost ?: 0.0) == 0.0 && it.workItems.isNullOrEmpty() && it.totalCost == 0.0
+            })
+        }
+    }
+
+    /** Регрессия BUG-003: форма ТО двигала замену предшественника, но активность не пересматривала */
+    @Test
+    fun `пробег ТО исправили вниз — активным становится прошлое масло`() = runTest(dispatcher) {
+        val vm = viewModel(breakdownId = 5)
+        advanceUntilIdle()
+        vm.updateBreakdownMileage("30000")
+        vm.saveBreakdown()
+        advanceUntilIdle()
+
+        assertTrue(vm.state.value.isSaved)
+        coVerify { consumableRepository.updateConsumable(match { it.id == 9L && it.isActive && it.replacementMileage == null }) }
+        coVerify {
+            consumableRepository.updateConsumable(match {
+                it.id == 10L && !it.isActive && it.installationMileage == 30_000 && it.replacementMileage == 40_000
+            })
+        }
+    }
+
+    /** BUG-042: поле работ скрыто гарантией, а мусор в нём не давал сохранить */
+    @Test
+    fun `ошибка в скрытой стоимости работ сохранению не мешает`() = runTest(dispatcher) {
+        val vm = viewModel()
+        advanceUntilIdle()
+        vm.updateMaintenanceType(MaintenanceType.REPAIR)
+        vm.updateTitle("Ремонт")
+        vm.updateDescription("Стук")
+        vm.updateServiceCost("12абв")
+        vm.toggleWarrantyRepair(true)
+
+        vm.saveBreakdown()
+        advanceUntilIdle()
+
+        assertTrue(vm.state.value.isSaved)
+    }
+
+    /** BUG-075: пробег машины держался на замене расходника, которого больше нет */
+    @Test
+    fun `убранная позиция пересчитывает пробег машины`() = runTest(dispatcher) {
+        val replacedLater = eventOil.copy(isActive = false, replacementMileage = 90_000, replacementDate = day + 1)
+        every { consumableRepository.getConsumableById(10) } returns flowOf(replacedLater)
+        every { consumableRepository.getConsumablesByCarId(1) } returns flowOf(listOf(previousOil, replacedLater))
+        val vm = viewModel(breakdownId = 5)
+        advanceUntilIdle()
+        vm.removeTemporaryConsumable(0)
+        vm.updateMaintenanceType(MaintenanceType.REPAIR)
+        vm.saveBreakdown()
+        advanceUntilIdle()
+
+        assertTrue(vm.state.value.isSaved)
+        coVerify { carRepository.updateCarMileageAfterDelete(1, 90_000) }
+    }
+
+    @Test
+    fun `позиции на месте — лишнего пересчёта пробега нет`() = runTest(dispatcher) {
+        val vm = viewModel(breakdownId = 5)
+        advanceUntilIdle()
+        vm.saveBreakdown()
+        advanceUntilIdle()
+
+        assertTrue(vm.state.value.isSaved)
+        coVerify(exactly = 0) { carRepository.updateCarMileageAfterDelete(any(), any()) }
     }
 }

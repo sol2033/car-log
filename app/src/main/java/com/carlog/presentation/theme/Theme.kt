@@ -95,7 +95,9 @@ fun CarLogTheme(
         SideEffect {
             val window = (view.context as Activity).window
             window.statusBarColor = colorScheme.primary.toArgb()
-            WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !darkTheme
+            // Строка состояния закрашена в primary, а в тёмной теме он светло-голубой:
+            // тёмные значки нужны в обеих темах, белые на нём почти не видны
+            WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = true
         }
     }
 

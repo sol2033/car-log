@@ -23,6 +23,10 @@ object DateUtils {
     fun startOfDayMillis(date: LocalDate): Long =
         date.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
 
+    /** Полдень суток: переезд в другой часовой пояс не уводит такую дату на соседний день */
+    fun noonMillis(date: LocalDate): Long =
+        date.atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+
     /** Конец суток (23:59:59 по локальному времени) в epoch millis */
     fun endOfDayMillis(date: LocalDate): Long =
         date.atTime(23, 59, 59).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()

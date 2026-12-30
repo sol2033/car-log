@@ -72,3 +72,10 @@ val Accident.receivedPayouts: Double
 val Accident.netCost: Double
     get() = ((repairCost ?: 0.0) + (compensationPaid ?: 0.0) - receivedPayouts).coerceAtLeast(0.0)
 
+/**
+ * Сколько выплат осталось сверх расходов. Меньше полкопейки — хвост двоичной арифметики,
+ * а не деньги: карточка сообщала об излишке «0,00 ₽», когда выплаты равны расходам.
+ */
+val Accident.payoutSurplus: Double
+    get() = (receivedPayouts - (repairCost ?: 0.0) - (compensationPaid ?: 0.0)).takeIf { it >= 0.005 } ?: 0.0
+

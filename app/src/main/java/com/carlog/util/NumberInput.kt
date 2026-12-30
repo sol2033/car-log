@@ -1,5 +1,8 @@
 package com.carlog.util
 
+import java.util.Locale
+import com.carlog.R
+
 /**
  * Разбор дробного числа из поля ввода.
  *
@@ -10,6 +13,7 @@ package com.carlog.util
  * запятую понимала, часть — нет.
  */
 fun String.toDecimalOrNull(): Double? = filterNot(::isDigitGroupSeparator)
+    .withoutEnglishGrouping()
     .replace(',', '.')
     .takeIf { it.isNotEmpty() }
     ?.toDoubleOrNull()
@@ -23,14 +27,24 @@ fun String.toDecimalOrNull(): Double? = filterNot(::isDigitGroupSeparator)
  */
 private fun isDigitGroupSeparator(c: Char): Boolean = c.isWhitespace() || c == '\u00A0' || c == '\u202F'
 
+/** «15,000», «1,234,567.5»: ведущий ноль не подходит — «0,125» и по-английски дробь */
+private val englishGrouping = Regex("""[1-9]\d{0,2}(,\d{3})+(\.\d*)?""")
+
+/**
+ * В английском интерфейсе запятая с тремя цифрами после — разделитель разрядов: «15,000»
+ * молча сохранялось как 15. В русском запятая всегда дробная.
+ */
+private fun String.withoutEnglishGrouping(): String =
+    if (Locale.getDefault().language == "en" && englishGrouping.matches(this)) replace(",", "") else this
+
 /**
  * Ошибка необязательного денежного поля: пусто — можно, иначе нужно неотрицательное число.
  * Для полей, где сумма раньше молча терялась при неразобранном вводе.
  */
-fun moneyInputError(raw: String): String? {
+fun moneyInputError(raw: String): UiText? {
     if (raw.isBlank()) return null
     val value = raw.toDecimalOrNull()
-    return if (value == null || value < 0) "Введите сумму числом" else null
+    return if (value == null || value < 0) UiText(R.string.error_amount_number) else null
 }
 
 /**
@@ -42,7 +56,8 @@ fun moneyInputError(raw: String): String? {
  * с `NumberFormatException` — запись не сохранялась, а пользователь получал красным
  * текст java-исключения по-английски.
  */
-fun String.toMileageOrNull(): Int? = filterNot { it.isWhitespace() || it == '\u00A0' || it == '\u202F' }
+fun String.toMileageOrNull(): Int? = filterNot(::isDigitGroupSeparator)
+    .withoutEnglishGrouping()
     .takeIf { it.isNotEmpty() }
     ?.toIntOrNull()
     ?.takeIf { it >= 0 }
@@ -55,5 +70,15 @@ fun String.toMileageOrNull(): Int? = filterNot { it.isWhitespace() || it == '\u0
 fun Double.toMoneyInput(): String =
     java.math.BigDecimal.valueOf(this)
         .setScale(2, java.math.RoundingMode.HALF_UP)
+        .stripTrailingZeros()
+        .toPlainString()
+
+/**
+ * Сохранённое число, которое не сумма, — в текст поля ввода: литры и цена литра бывают
+ * до тысячных. Как и [toMoneyInput], без «40.0» и «1.0E7».
+ */
+fun Double.toDecimalInput(): String =
+    java.math.BigDecimal.valueOf(this)
+        .setScale(3, java.math.RoundingMode.HALF_UP)
         .stripTrailingZeros()
         .toPlainString()

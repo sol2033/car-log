@@ -1,5 +1,7 @@
 package com.carlog.util
 
+import android.graphics.Canvas
+import android.graphics.Color
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -8,10 +10,13 @@ import android.graphics.Matrix
 import android.net.Uri
 import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
+import com.carlog.data.backup.PART_SUFFIX
+import com.carlog.data.backup.RollbackMedia
 import com.carlog.data.diagnostics.DiagnosticArea
 import com.carlog.data.diagnostics.DiagnosticLog
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.util.UUID
 
 object FileHelper {
@@ -30,6 +35,7 @@ object FileHelper {
      * @return путь к сохранённому файлу или null при ошибке
      */
     fun saveImageToInternalStorage(context: Context, uri: Uri): String? {
+        var unfinished: File? = null
         return try {
             // Создаём директорию для фото, если её нет
             val photosDir = File(context.filesDir, "photos")
@@ -39,7 +45,11 @@ object FileHelper {
 
             // Генерируем уникальное имя файла
             val fileName = "IMG_${UUID.randomUUID()}.jpg"
-            val outputFile = File(photosDir, fileName)
+            // Пишем под временным именем: копия на Диск сверяется по именам, и обрезок,
+            // попавший туда под настоящим, уже никогда не заменился бы целым файлом
+            val target = File(photosDir, fileName)
+            val outputFile = File(target.path + PART_SUFFIX)
+            unfinished = outputFile
 
             val saved = try {
                 saveCompressed(context, uri, outputFile)
@@ -60,12 +70,22 @@ object FileHelper {
                 }
             }
 
-            outputFile.absolutePath
+            publish(outputFile, target)
+            unfinished = null
+            target.absolutePath
 
         } catch (e: Exception) {
             DiagnosticLog.recordError(DiagnosticArea.PHOTO, "photo_save_failed", e)
             null
+        } finally {
+            // Недописанный файл никому не принадлежит: ни одна запись на него не сошлётся
+            unfinished?.delete()
         }
+    }
+
+    /** Дописанный файл получает своё имя одним действием */
+    private fun publish(part: File, target: File) {
+        if (!part.renameTo(target)) throw IOException("rename failed")
     }
 
     private fun saveCompressed(context: Context, uri: Uri, outputFile: File): Boolean {
@@ -73,8 +93,10 @@ object FileHelper {
 
         // 1. Узнаём размеры без загрузки пикселей
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-            ?: return false
+        // decodeStream здесь всегда возвращает null — ответ лежит в bounds. Раньше этот null
+        // принимался за неудачу, и вместо сжатого снимка сохранялся оригинал
+        val header = resolver.openInputStream(uri) ?: return false
+        header.use { BitmapFactory.decodeStream(it, null, bounds) }
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return false
 
         // 2. Декодируем с прореживанием до ближайшей степени двойки
@@ -89,13 +111,25 @@ object FileHelper {
         val rotated = applyExifRotation(resolver, uri, bitmap)
 
         // 4. Если после inSampleSize сторона всё ещё больше лимита — досжимаем точно
-        val finalBitmap = scaleDownIfNeeded(rotated)
+        val finalBitmap = onWhite(scaleDownIfNeeded(rotated))
 
-        FileOutputStream(outputFile).use { out ->
+        val written = FileOutputStream(outputFile).use { out ->
             finalBitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
         }
         finalBitmap.recycle()
-        return true
+        return written
+    }
+
+    /** JPEG прозрачности не знает: у скриншота или схемы в PNG фон становился чёрным */
+    internal fun onWhite(bitmap: Bitmap): Bitmap {
+        if (!bitmap.hasAlpha()) return bitmap
+        val result = Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
+        Canvas(result).apply {
+            drawColor(Color.WHITE)
+            drawBitmap(bitmap, 0f, 0f, null)
+        }
+        bitmap.recycle()
+        return result
     }
 
     private fun calculateInSampleSize(width: Int, height: Int): Int {
@@ -129,6 +163,14 @@ object FileHelper {
             ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
             ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
             ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                matrix.postRotate(90f)
+                matrix.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                matrix.postRotate(270f)
+                matrix.postScale(-1f, 1f)
+            }
             else -> return bitmap
         }
 
@@ -158,23 +200,30 @@ object FileHelper {
      * @return путь к сохранённому файлу или null при ошибке
      */
     fun saveDocumentToInternalStorage(context: Context, uri: Uri): String? {
+        var unfinished: File? = null
         return try {
             val documentsDir = File(context.filesDir, "documents")
             if (!documentsDir.exists()) {
                 documentsDir.mkdirs()
             }
 
-            val outputFile = File(documentsDir, "DOC_${UUID.randomUUID()}.pdf")
+            val target = File(documentsDir, "DOC_${UUID.randomUUID()}.pdf")
+            val outputFile = File(target.path + PART_SUFFIX)
+            unfinished = outputFile
             val inputStream = context.contentResolver.openInputStream(uri) ?: return null
             inputStream.use { input ->
                 FileOutputStream(outputFile).use { output ->
                     input.copyTo(output)
                 }
             }
-            outputFile.absolutePath
+            publish(outputFile, target)
+            unfinished = null
+            target.absolutePath
         } catch (e: Exception) {
             DiagnosticLog.recordError(DiagnosticArea.PHOTO, "document_save_failed", e)
             null
+        } finally {
+            unfinished?.delete()
         }
     }
 
@@ -218,17 +267,24 @@ object FileHelper {
      */
     fun copyFile(path: String): String? {
         if (path.startsWith("content://")) return path
+        var unfinished: File? = null
         return try {
             val source = File(path)
             if (!source.exists()) return null
             val prefix = source.name.substringBefore('_', missingDelimiterValue = "FILE")
             val extension = source.extension.takeIf { it.isNotEmpty() }?.let { ".$it" }.orEmpty()
             val target = File(source.parentFile, "${prefix}_${UUID.randomUUID()}$extension")
-            source.copyTo(target)
+            val part = File(target.path + PART_SUFFIX)
+            unfinished = part
+            source.copyTo(part)
+            publish(part, target)
+            unfinished = null
             target.absolutePath
         } catch (e: Exception) {
             DiagnosticLog.recordError(DiagnosticArea.PHOTO, "file_copy_failed", e)
             null
+        } finally {
+            unfinished?.delete()
         }
     }
 
@@ -249,7 +305,8 @@ object FileHelper {
         return try {
             val file = File(filePath)
             if (file.exists()) {
-                file.delete()
+                // Файл нужен отложенным данным — откат вернёт его вместе с записью
+                RollbackMedia.keep(file) || file.delete()
             } else {
                 false
             }

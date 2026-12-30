@@ -10,6 +10,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -27,8 +28,8 @@ fun MonthYearPickerDialog(
     onDismiss: () -> Unit,
     onConfirm: (YearMonth) -> Unit
 ) {
-    var selectedYear by remember { mutableStateOf(initialYearMonth.year) }
-    var selectedMonth by remember { mutableStateOf(initialYearMonth.monthValue) }
+    var selectedYear by rememberSaveable { mutableStateOf(initialYearMonth.year) }
+    var selectedMonth by rememberSaveable { mutableStateOf(initialYearMonth.monthValue) }
     
     // Названия месяцев — на языке приложения (Locale.getDefault ставит MainActivity)
     val months = remember { StatisticsLabels(java.util.Locale.getDefault()).let { labels -> java.time.Month.entries.map { labels.monthFull(it).replaceFirstChar(Char::uppercaseChar) } } }

@@ -98,6 +98,11 @@ internal object StatsFixtures {
     fun valuation(id: Long, date: LocalDate, estimate: Double, min: Double? = null, max: Double? = null) =
         CarValuation(id = id, carId = 1, date = at(date), marketMin = min, marketMax = max, ownEstimate = estimate)
 
+    fun wheel(id: Long, date: LocalDate, cost: Double?, kind: WheelKind = WheelKind.TIRE, setId: Long? = 1) = WheelItem(
+        id = id, carId = 1, setId = setId, kind = kind, quantity = 4, purchaseDate = at(date), purchaseMileage = 60_000,
+        cost = cost, createdAt = 0, updatedAt = 0
+    )
+
     fun source(
         car: Car? = car(),
         accidents: List<Accident> = emptyList(),
@@ -109,10 +114,11 @@ internal object StatsFixtures {
         documents: List<CarDocument> = emptyList(),
         fines: List<Fine> = emptyList(),
         tolls: List<TollPayment> = emptyList(),
-        topUps: List<OilTopUp> = emptyList()
+        topUps: List<OilTopUp> = emptyList(),
+        wheels: List<WheelItem> = emptyList()
     ) = StatisticsSource(
         car = car, accidents = accidents, breakdowns = breakdowns, consumables = consumables, parts = parts,
         refuelings = refuelings, expenses = expenses, documents = documents, fines = fines,
-        tollPayments = tolls, oilTopUps = topUps, oilEnabled = true
+        tollPayments = tolls, oilTopUps = topUps, oilEnabled = true, wheelItems = wheels
     )
 }

@@ -1,5 +1,8 @@
 package com.carlog.presentation.screens.accidents
 
+import com.carlog.presentation.components.ActionErrorToast
+import com.carlog.presentation.components.severityLabel
+import com.carlog.domain.model.AccidentSeverity
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.layout.*
@@ -26,14 +29,18 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import coil.compose.AsyncImage
 import com.carlog.R
+import com.carlog.util.formatNumber
 import com.carlog.presentation.components.AttachmentsRow
+import com.carlog.presentation.components.ConsumableDeleteDialog
 import com.carlog.domain.model.Accident
 import com.carlog.util.FileHelper
 import com.carlog.util.formatCurrency
 import com.carlog.domain.model.netCost
+import com.carlog.domain.model.payoutSurplus
 import com.carlog.domain.model.receivedPayouts
 import java.text.SimpleDateFormat
 import java.util.*
+import com.carlog.presentation.components.text
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -43,6 +50,7 @@ fun AccidentDetailScreen(
     onNavigateToEdit: (Long) -> Unit,
     viewModel: AccidentDetailViewModel = hiltViewModel()
 ) {
+    ActionErrorToast(viewModel.actionErrors)
     val state by viewModel.state.collectAsState()
     val showDeleteDialog by viewModel.showDeleteDialog.collectAsState()
     
@@ -88,7 +96,7 @@ fun AccidentDetailScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = currentState.message,
+                        text = currentState.message.text(),
                         color = MaterialTheme.colorScheme.error
                     )
                 }
@@ -104,25 +112,14 @@ fun AccidentDetailScreen(
         }
     }
     
-    if (showDeleteDialog) {
-        AlertDialog(
-            onDismissRequest = viewModel::dismissDeleteDialog,
-            title = { Text(stringResource(R.string.delete_accident_detail_title)) },
-            text = { Text(stringResource(R.string.delete_accident_detail_message)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.deleteAccident(onNavigateBack)
-                    }
-                ) {
-                    Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = viewModel::dismissDeleteDialog) {
-                    Text(stringResource(R.string.cancel))
-                }
-            }
+    val current = state
+    if (showDeleteDialog && current is AccidentDetailState.Success) {
+        ConsumableDeleteDialog(
+            title = stringResource(R.string.delete_accident_detail_title),
+            message = stringResource(R.string.delete_accident_detail_message),
+            loadPlan = { viewModel.deletePlan(current.accident) },
+            onDelete = { _, deleteParts -> viewModel.deleteAccident(deleteParts, onNavigateBack) },
+            onDismiss = viewModel::dismissDeleteDialog
         )
     }
 }
@@ -143,15 +140,15 @@ private fun AccidentDetailContent(
         
         // Основная информация
         InfoSection(
-            title = "Основная информация",
+            title = stringResource(R.string.basic_information),
             icon = Icons.Default.Info
         ) {
-            InfoRow("Дата", formatDate(accident.date))
-            InfoRow("Пробег", "${accident.mileage} км")
+            InfoRow(stringResource(R.string.report_col_date), formatDate(accident.date))
+            InfoRow(stringResource(R.string.report_col_mileage), stringResource(R.string.value_km, formatNumber(accident.mileage)))
             if (!accident.location.isNullOrBlank()) {
-                InfoRow("Место", accident.location)
+                InfoRow(stringResource(R.string.detail_location), accident.location)
             }
-            InfoRow("Описание повреждений", accident.damageDescription)
+            InfoRow(stringResource(R.string.detail_damage), accident.damageDescription)
         }
         
         // Выплаты
@@ -177,7 +174,7 @@ private fun AccidentDetailContent(
         // Заметки
         if (!accident.notes.isNullOrBlank()) {
             InfoSection(
-                title = "Заметки",
+                title = stringResource(R.string.notes),
                 icon = Icons.Default.Edit
             ) {
                 Text(text = accident.notes)
@@ -191,7 +188,7 @@ private fun StatusCard(accident: Accident) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
-            containerColor = when (accident.severity) {
+            containerColor = when (AccidentSeverity.normalize(accident.severity)) {
                 "Незначительная" -> MaterialTheme.colorScheme.primaryContainer
                 "Средняя" -> MaterialTheme.colorScheme.tertiaryContainer
                 "Серьезная" -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f)
@@ -210,16 +207,16 @@ private fun StatusCard(accident: Accident) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Серьезность:",
+                    text = stringResource(R.string.detail_severity),
                     style = MaterialTheme.typography.titleMedium
                 )
                 
                 AssistChip(
                     onClick = {},
-                    label = { Text(accident.severity) },
+                    label = { Text(severityLabel(accident.severity)) },
                     leadingIcon = {
                         Icon(
-                            when (accident.severity) {
+                            when (AccidentSeverity.normalize(accident.severity)) {
                                 "Незначительная" -> Icons.Default.Check
                                 "Средняя" -> Icons.Default.Info
                                 "Серьезная" -> Icons.Default.Warning
@@ -242,7 +239,7 @@ private fun StatusCard(accident: Accident) {
                     tint = if (accident.isUserAtFault) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
                 )
                 Text(
-                    text = if (accident.isUserAtFault) "Я виновник" else "Я пострадавший",
+                    text = if (accident.isUserAtFault) stringResource(R.string.i_am_at_fault) else stringResource(R.string.i_am_victim),
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.Bold
                 )
@@ -254,23 +251,23 @@ private fun StatusCard(accident: Accident) {
 @Composable
 private fun PayoutsInfoSection(accident: Accident) {
     InfoSection(
-        title = "Страховые выплаты",
+        title = stringResource(R.string.detail_payouts),
         icon = Icons.Default.AccountBalance
     ) {
         accident.osagoPayout?.let {
-            InfoRow("По ОСАГО", formatCurrency(it), valueColor = MaterialTheme.colorScheme.primary)
+            InfoRow(stringResource(R.string.payout_osago), formatCurrency(it), valueColor = MaterialTheme.colorScheme.primary)
         }
         accident.kaskoPayout?.let {
-            InfoRow("По КАСКО", formatCurrency(it), valueColor = MaterialTheme.colorScheme.primary)
+            InfoRow(stringResource(R.string.payout_kasko), formatCurrency(it), valueColor = MaterialTheme.colorScheme.primary)
         }
         accident.culpritPayout?.let {
-            InfoRow("От виновника", formatCurrency(it), valueColor = MaterialTheme.colorScheme.primary)
+            InfoRow(stringResource(R.string.payout_culprit), formatCurrency(it), valueColor = MaterialTheme.colorScheme.primary)
         }
 
         if (accident.receivedPayouts > 0) {
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
             InfoRow(
-                "Всего выплат",
+                stringResource(R.string.payout_total),
                 formatCurrency(accident.receivedPayouts),
                 labelWeight = FontWeight.Bold,
                 valueColor = MaterialTheme.colorScheme.primary,
@@ -283,12 +280,12 @@ private fun PayoutsInfoSection(accident: Accident) {
 @Composable
 private fun RepairInfoSection(accident: Accident) {
     InfoSection(
-        title = "Стоимость ремонта",
+        title = stringResource(R.string.repair_cost_title),
         icon = Icons.Default.Build
     ) {
         accident.repairCost?.let {
             InfoRow(
-                "Общая стоимость",
+                stringResource(R.string.total_cost),
                 formatCurrency(it),
                 valueColor = MaterialTheme.colorScheme.error,
                 valueWeight = FontWeight.Bold
@@ -306,7 +303,7 @@ private fun RepairInfoSection(accident: Accident) {
 
         if (!accident.installedPartIds.isNullOrEmpty()) {
             Text(
-                text = "Установлено запчастей: ${accident.installedPartIds.size}",
+                text = stringResource(R.string.installed_parts_count, accident.installedPartIds.size),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp)
@@ -321,8 +318,7 @@ private fun RepairInfoSection(accident: Accident) {
 
             // Выплаты перекрыли расходы: ноль с подписью «ремонт минус выплаты» читался бы
             // как ошибка счёта — объясняем словами, куда делся излишек
-            val surplus = accident.receivedPayouts - (accident.repairCost ?: 0.0) -
-                (accident.compensationPaid ?: 0.0)
+            val surplus = accident.payoutSurplus
 
             InfoRow(
                 stringResource(R.string.accident_net_cost),
@@ -382,7 +378,7 @@ private fun DocumentInfoSection(documentPath: String) {
             if (!FileHelper.openPdf(context, documentPath)) {
                 Toast.makeText(
                     context,
-                    "Не удалось открыть документ",
+                    R.string.attachment_open_failed,
                     Toast.LENGTH_SHORT
                 ).show()
             }
@@ -403,11 +399,11 @@ private fun DocumentInfoSection(documentPath: String) {
             )
             Column {
                 Text(
-                    text = "Прикреплен документ ДТП (PDF)",
+                    text = stringResource(R.string.accident_document_attached),
                     style = MaterialTheme.typography.bodyLarge
                 )
                 Text(
-                    text = "Нажмите, чтобы открыть",
+                    text = stringResource(R.string.tap_to_open),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -475,6 +471,6 @@ private fun InfoRow(
 }
 
 private fun formatDate(timestamp: Long): String {
-    val sdf = SimpleDateFormat("dd MMMM yyyy", Locale("ru"))
+    val sdf = SimpleDateFormat("dd MMMM yyyy", Locale.getDefault())
     return sdf.format(Date(timestamp))
 }

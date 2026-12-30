@@ -1,6 +1,7 @@
 package com.carlog.presentation.components
 
 import com.carlog.util.toDecimalOrNull
+import com.carlog.util.toMoneyInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -37,20 +39,24 @@ fun WorkItemDialog(
     onDismiss: () -> Unit,
     onConfirm: (WorkItem) -> Unit
 ) {
-    var name by remember { mutableStateOf(initial?.name ?: "") }
-    var cost by remember { mutableStateOf(initial?.cost?.toString() ?: "") }
-    var notes by remember { mutableStateOf(initial?.notes ?: "") }
+    var name by rememberSaveable { mutableStateOf(initial?.name ?: "") }
+    var cost by rememberSaveable { mutableStateOf(initial?.cost?.toMoneyInput() ?: "") }
+    var notes by rememberSaveable { mutableStateOf(initial?.notes ?: "") }
 
-    var nameTouched by remember { mutableStateOf(false) }
-    var costTouched by remember { mutableStateOf(false) }
+    var nameTouched by rememberSaveable { mutableStateOf(false) }
+    var costTouched by rememberSaveable { mutableStateOf(false) }
 
     val costValue = cost.toDecimalOrNull()
     val nameError = nameTouched && name.isBlank()
     val costError = costTouched && (costValue == null || costValue < 0)
     val canConfirm = name.isNotBlank() && costValue != null && costValue >= 0
 
+    // Второе касание, пока окно закрывается, добавляло вторую такую же работу
+    var confirmed by remember { mutableStateOf(false) }
+
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = EntryDialogProperties,
         title = {
             Text(
                 stringResource(
@@ -103,6 +109,8 @@ fun WorkItemDialog(
             TextButton(
                 enabled = canConfirm,
                 onClick = {
+                    if (confirmed) return@TextButton
+                    confirmed = true
                     onConfirm(
                         WorkItem(
                             name = name.trim(),

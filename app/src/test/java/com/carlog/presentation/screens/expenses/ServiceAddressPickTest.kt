@@ -1,5 +1,7 @@
 package com.carlog.presentation.screens.expenses
 
+import com.carlog.util.UiText
+import com.carlog.R
 import androidx.lifecycle.SavedStateHandle
 import com.carlog.data.backup.DataChangeNotifier
 import com.carlog.data.repository.CarRepository
@@ -123,8 +125,22 @@ class ServiceAddressPickTest {
         vm.saveExpense()
         advanceUntilIdle()
 
-        assertEquals("database is locked", vm.saveError.value)
+        assertEquals(UiText(R.string.error_save_failed), vm.saveError.value)
         assertEquals(false, vm.isSaving.value)
         assertEquals("запись не считается сохранённой", false, vm.saveSuccess.value)
+    }
+
+    @Test
+    fun `отрицательная стоимость расхода не сохраняется`() = runTest(dispatcher) {
+        val vm = viewModel()
+        vm.updateMileage("1000")
+        vm.updateTitle("Мойка")
+        vm.updateCategory("Мойка")
+        vm.updateCost("-500")
+        vm.saveExpense()
+        advanceUntilIdle()
+
+        assertEquals(UiText(R.string.error_enter_number), vm.costError.value)
+        coVerify(exactly = 0) { expenseRepository.insertExpense(any()) }
     }
 }

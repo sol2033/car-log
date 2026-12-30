@@ -31,8 +31,14 @@ enum class PriceMode {
 data class QuantityPriceInput(
     val quantity: Int = 1,
     val price: String = "",
-    val mode: PriceMode = PriceMode.PER_UNIT
-) {
+    val mode: PriceMode = PriceMode.PER_UNIT,
+    /**
+     * Точная сумма, если она пришла из режима «за все» и на штуки без остатка не делится:
+     * 1 000 на 3 — это 333,33 за штуку, но в базу должны уйти 1 000, а не 999,99.
+     * Живёт, пока цену или количество не изменили.
+     */
+    val exactTotal: Double? = null
+) : java.io.Serializable {
     /** Переключатель режима нужен, только когда штук больше одной: у одной цена и есть сумма */
     val showsModeToggle: Boolean get() = quantity > 1
 
@@ -40,17 +46,20 @@ data class QuantityPriceInput(
 
     /** Сумма за позицию — то, что уходит в БД. null — цена не разобралась или не введена */
     val total: Double?
-        get() = entered?.let { value ->
+        get() = exactTotal ?: entered?.let { value ->
             if (mode == PriceMode.PER_UNIT && quantity > 1) roundMoney(value * quantity) else value
         }
 
     /** Цена одной штуки — для подсказки «по 1 500 ₽ за шт.» в режиме суммы */
     val unitPrice: Double? get() = total?.let { QuantityPrice.unitPrice(it, quantity) }
 
-    fun withQuantity(value: Int): QuantityPriceInput =
-        copy(quantity = value.coerceIn(QuantityPrice.MIN, QuantityPrice.MAX))
+    fun withQuantity(value: Int): QuantityPriceInput {
+        val allowed = value.coerceIn(QuantityPrice.MIN, QuantityPrice.MAX)
+        return if (allowed == quantity) this else copy(quantity = allowed, exactTotal = null)
+    }
 
-    fun withPrice(value: String): QuantityPriceInput = copy(price = value)
+    fun withPrice(value: String): QuantityPriceInput =
+        if (value == price) this else copy(price = value, exactTotal = null)
 
     /**
      * Смена режима пересчитывает текст поля так, чтобы **сумма не изменилась**: ввёл 3 000
@@ -64,7 +73,10 @@ data class QuantityPriceInput(
             PriceMode.PER_UNIT -> QuantityPrice.unitPrice(currentTotal, quantity)
             PriceMode.TOTAL -> currentTotal
         }.toMoneyInput()
-        return copy(mode = value, price = text)
+        val exact = currentTotal.takeIf {
+            value == PriceMode.PER_UNIT && !QuantityPrice.dividesEvenly(it, quantity)
+        }
+        return copy(mode = value, price = text, exactTotal = exact)
     }
 
     companion object {
@@ -72,11 +84,13 @@ data class QuantityPriceInput(
          * Сохранённая позиция — обратно в поля формы. Режим «за штуку», если сумма делится
          * на количество до копейки (3 000 на 2 → по 1 500), иначе «за все»: 1 000 на 3
          * в режиме «за штуку» превратилось бы в 333,33 × 3 = 999,99 и потеряло копейку.
+         * У одной штуки режим тоже «за штуку», как у новой позиции: добавили вторую —
+         * сумма удвоилась.
          */
         fun fromSaved(total: Double?, quantity: Int): QuantityPriceInput {
             val safeQuantity = quantity.coerceIn(QuantityPrice.MIN, QuantityPrice.MAX)
             if (total == null) return QuantityPriceInput(quantity = safeQuantity)
-            val mode = if (safeQuantity > 1 && QuantityPrice.dividesEvenly(total, safeQuantity)) {
+            val mode = if (QuantityPrice.dividesEvenly(total, safeQuantity)) {
                 PriceMode.PER_UNIT
             } else {
                 PriceMode.TOTAL

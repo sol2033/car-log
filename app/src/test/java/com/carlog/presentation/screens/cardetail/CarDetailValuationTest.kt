@@ -46,7 +46,7 @@ class CarDetailValuationTest {
     @After
     fun tearDown() = Dispatchers.resetMain()
 
-    private fun viewModel() = CarDetailViewModel(carRepository, notifier, valuationRepository).also { it.loadCar(1) }
+    private fun viewModel() = CarDetailViewModel(carRepository, notifier, valuationRepository, androidx.lifecycle.SavedStateHandle()).also { it.loadCar(1) }
 
     @Test
     fun `новая оценка сохраняется, а авто-бэкап узнаёт об изменении`() = runTest(dispatcher) {
@@ -124,5 +124,18 @@ class CarDetailValuationTest {
 
         coVerify { valuationRepository.deleteValuation(valuation) }
         verify { notifier.notifyDataChanged() }
+    }
+
+    /** BUG-070: экран зовёт loadCar при каждом возврате */
+    @Test
+    fun `повторное открытие карточки не добавляет подписку`() = runTest(dispatcher) {
+        every { carRepository.getCarById(1) } returns MutableStateFlow(null)
+        val vm = viewModel()
+        advanceUntilIdle()
+        vm.loadCar(1)
+        vm.loadCar(1)
+        advanceUntilIdle()
+
+        verify(exactly = 1) { carRepository.getCarById(1) }
     }
 }

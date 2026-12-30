@@ -1,5 +1,6 @@
 package com.carlog.presentation.screens.statistics
 
+import com.carlog.util.UiText
 import androidx.lifecycle.SavedStateHandle
 import com.carlog.data.local.dao.AccidentDao
 import com.carlog.data.local.dao.BreakdownDao
@@ -42,9 +43,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -73,6 +77,7 @@ class StatisticsViewModelTest {
     private val fineDao = mockk<FineDao>(relaxed = true)
     private val oilTopUpDao = mockk<OilTopUpDao>(relaxed = true)
     private val tollPaymentDao = mockk<TollPaymentDao>(relaxed = true)
+    private val wheelDao = mockk<com.carlog.data.local.dao.WheelDao>(relaxed = true)
     private val valuationDao = mockk<CarValuationDao>(relaxed = true)
     private val settingsFlow = MutableStateFlow(StatisticsSettings())
     private val appPreferences = mockk<AppPreferences>(relaxed = true)
@@ -134,6 +139,7 @@ class StatisticsViewModelTest {
         every { accidentDao.getAccidentsByCarId(1) } returns flowOf(emptyList())
         every { valuationDao.getValuationsByCarId(1) } returns flowOf(emptyList())
         every { appPreferences.statisticsSettings(1) } returns settingsFlow
+        every { wheelDao.getItems(1) } returns flowOf(emptyList())
     }
 
     @After
@@ -142,11 +148,11 @@ class StatisticsViewModelTest {
         java.util.Locale.setDefault(systemLocale)
     }
 
-    private fun viewModel() = StatisticsViewModel(
+    private fun viewModel(computation: kotlinx.coroutines.CoroutineDispatcher = dispatcher) = StatisticsViewModel(
         accidentDao, breakdownDao, consumableDao, carDao,
-        partDao, refuelingDao, expenseDao, documentDao, fineDao, tollPaymentDao, oilTopUpDao, valuationDao, appPreferences,
+        partDao, refuelingDao, expenseDao, documentDao, fineDao, tollPaymentDao, oilTopUpDao, wheelDao, valuationDao, appPreferences,
         carRepository, refuelingRepository, dataChangeNotifier,
-        dispatcher,
+        computation,
         SavedStateHandle(mapOf("carId" to 1L))
     )
 
@@ -494,7 +500,8 @@ class StatisticsViewModelTest {
         mileage: Int,
         liters: Double,
         cost: Double = 1_000.0,
-        isResetPoint: Boolean = false
+        isResetPoint: Boolean = false,
+        full: Boolean = false
     ) = Refueling(
         id = id,
         carId = 1,
@@ -504,7 +511,8 @@ class StatisticsViewModelTest {
         liters = liters,
         fuelType = "АИ-95",
         totalCost = cost,
-        isConsumptionResetPoint = isResetPoint
+        isConsumptionResetPoint = isResetPoint,
+        isFullTank = full
     )
 
     /**
@@ -575,10 +583,12 @@ class StatisticsViewModelTest {
     @Test
     fun `пробег на баке считается по объёму бака из карточки машины`() = runTest(dispatcher) {
         every { carDao.getCarById(1) } returns flowOf(car.copy(tankVolume = 45.0))
+        // «До полного»: по двум частичным заправкам на 500 км погрешность при баке 45 л равна
+        // самому расходу, и пробег на баке не показывается
         every { refuelingDao.getRefuelingsByCarId(1) } returns flowOf(
             listOf(
-                refueling(1, 90_000, 50.0),
-                refueling(2, 90_500, 45.0)
+                refueling(1, 90_000, 50.0, full = true),
+                refueling(2, 90_500, 45.0, full = true)
             )
         )
 
@@ -989,4 +999,198 @@ class StatisticsViewModelTest {
     }
 
     // endregion
+
+    // region Порядок пересчётов
+
+    /** Первый вызов getCarById «висит» 10 секунд, следующие отвечают сразу */
+    private fun slowFirstCarLoad() {
+        every { carDao.getCarById(1) } returnsMany listOf(
+            kotlinx.coroutines.flow.flow { kotlinx.coroutines.delay(10_000); emit(car) },
+            flowOf(car)
+        )
+    }
+
+    /**
+     * Регрессия: каждый фильтр запускал свой пересчёт, не отменяя прежний. Долгий расчёт
+     * «Всего времени» заканчивался позже «Недели» и перезаписывал экран чужими цифрами
+     */
+    @Test
+    fun `быстрая смена периода — на экране последний выбранный`() = runTest(dispatcher) {
+        val monthAgo = now - TimeUnit.DAYS.toMillis(40)
+        every { partDao.getPartsByCarId(1) } returns flowOf(listOf(part(10, 1_000.0).copy(installDate = monthAgo)))
+        val vm = viewModel()
+        advanceUntilIdle()
+        assertEquals(1_000.0, vm.uiState.value.statistics.general!!.totalCost, 0.01)
+
+        slowFirstCarLoad()
+        vm.setPeriod(StatisticsPeriod.ALL_TIME)
+        runCurrent() // «Всё время» начал считаться и ждёт базу
+        vm.setPeriod(StatisticsPeriod.WEEK)
+        advanceUntilIdle()
+
+        assertEquals(StatisticsPeriod.WEEK, vm.uiState.value.selectedPeriod)
+        // Запчасть 40-дневной давности в неделю не входит
+        assertEquals(null, vm.uiState.value.statistics.general)
+    }
+
+    /** Регрессия: отменённый пересчёт ловился общим catch и мигал экраном ошибки */
+    @Test
+    fun `отменённый пересчёт не показывает ошибку`() = runTest(dispatcher) {
+        every { partDao.getPartsByCarId(1) } returns flowOf(listOf(part(10, 1_000.0)))
+        val vm = viewModel()
+        advanceUntilIdle()
+
+        // Все промежуточные состояния: ошибка от отмены сразу затиралась следующим пересчётом,
+        // и по одному конечному состоянию её не увидеть
+        val errors = mutableListOf<UiText?>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            vm.uiState.collect { errors += it.error }
+        }
+
+        slowFirstCarLoad()
+        dataVersion.value = dataVersion.value + 1
+        runCurrent()
+        dataVersion.value = dataVersion.value + 1
+        advanceUntilIdle()
+
+        assertEquals(emptyList<String>(), errors.filterNotNull())
+        assertEquals(1_000.0, vm.uiState.value.statistics.general!!.totalCost, 0.01)
+    }
+
+    // endregion
+
+    // region Расход топлива
+
+    /**
+     * Регрессия: расход на «Топливе» брался по заправкам периода — за неделю-месяц в окне
+     * 2–3 заправки, и уровень в баке на концах решал всё. Теперь — по всей истории, как в списке
+     */
+    @Test
+    fun `расход на вкладке «Топливо» не зависит от периода`() = runTest(dispatcher) {
+        val day = TimeUnit.DAYS.toMillis(1)
+        every { refuelingDao.getRefuelingsByCarId(1) } returns flowOf(
+            listOf(
+                refueling(1, 90_000, 50.0, full = true).copy(date = now - 300 * day),
+                refueling(2, 90_500, 50.0, full = true).copy(date = now - 200 * day),
+                refueling(3, 91_000, 50.0, full = true).copy(date = now - 100 * day),
+                // За последний месяц — одна частичная заправка
+                refueling(4, 91_100, 3.0).copy(date = now - 2 * day)
+            )
+        )
+        val vm = viewModel()
+        advanceUntilIdle()
+        vm.setPeriod(StatisticsPeriod.MONTH)
+        advanceUntilIdle()
+
+        val summary = vm.uiState.value.statistics.fuel!!.fuelTypes.single().summary
+        assertEquals(10.0, summary.consumption!!.per100Km, 0.0001)
+        assertEquals(true, summary.consumption!!.basedOnFullTanks)
+    }
+
+    @Test
+    fun `выключенный учёт полного бака игнорирует отметки`() = runTest(dispatcher) {
+        settingsFlow.value = StatisticsSettings(fullTankTracking = false)
+        every { refuelingDao.getRefuelingsByCarId(1) } returns flowOf(
+            listOf(
+                refueling(1, 90_000, 50.0, full = true),
+                refueling(2, 90_500, 50.0, full = true),
+                refueling(3, 90_600, 5.0)
+            )
+        )
+        val vm = viewModel()
+        advanceUntilIdle()
+
+        val consumption = vm.uiState.value.statistics.fuel!!.fuelTypes.single().summary.consumption!!
+        assertEquals(55.0 / 600 * 100, consumption.per100Km, 1e-9)
+        assertEquals(false, consumption.basedOnFullTanks)
+    }
+
+    // endregion
+
+    /** BUG-014: средняя — за визит, а не за позицию; работы визита берутся из самого события */
+    @Test
+    fun `средняя стоимость ТО считается по визитам`() = runTest(dispatcher) {
+        every { breakdownDao.getBreakdownsByCarId(1) } returns flowOf(
+            listOf(
+                Breakdown(
+                    id = 7, carId = 1, title = "ТО", description = "", breakdownDate = yesterday,
+                    breakdownMileage = 90_000, maintenanceType = "SCHEDULED_SERVICE",
+                    linkedConsumableIds = listOf(1, 2, 3), partsCost = 4_200.0, serviceCost = 2_000.0, totalCost = 6_200.0
+                )
+            )
+        )
+        val visit = listOf(3_000.0, 500.0, 700.0).mapIndexed { i, cost ->
+            consumable(i + 1L, OilConsumptionCalculator.ENGINE_OIL, cost = cost).copy(linkedMaintenanceId = 7)
+        }
+        every { consumableDao.getConsumablesByCarId(1) } returns flowOf(visit)
+        var vm = viewModel()
+        advanceUntilIdle()
+        var stats = vm.uiState.value.statistics.consumables!!
+        assertEquals(4_200.0, stats.averageMaintenanceCost, 0.01)
+        assertEquals(6_200.0, stats.averageMaintenanceCostWithService, 0.01)
+
+        // Плюс два расходника без ТО, поставленные за один раз, — это второй визит
+        val alone = listOf(4L, 5L).map {
+            consumable(it, OilConsumptionCalculator.ENGINE_OIL, cost = 900.0)
+                .copy(linkedMaintenanceId = null, installationMileage = 95_000, serviceCost = 100.0)
+        }
+        every { consumableDao.getConsumablesByCarId(1) } returns flowOf(visit + alone)
+        vm = viewModel()
+        advanceUntilIdle()
+        stats = vm.uiState.value.statistics.consumables!!
+        assertEquals((4_200.0 + 1_800.0) / 2, stats.averageMaintenanceCost, 0.01)
+        assertEquals((6_200.0 + 2_000.0) / 2, stats.averageMaintenanceCostWithService, 0.01)
+    }
+
+    /** BUG-105: настройка сменилась, пока шёл расчёт, — его итог не должен вернуть прежнюю */
+    @Test
+    fun `настройка, сменённая во время расчёта, действует на его итог`() = runTest(dispatcher) {
+        // Расчёты копятся, порядок их завершения задаёт тест
+        val pending = ArrayDeque<Runnable>()
+        val manual = object : kotlinx.coroutines.CoroutineDispatcher() {
+            override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) = pending.addLast(block)
+        }
+        fun finishAll() {
+            advanceUntilIdle()
+            while (pending.isNotEmpty()) { pending.removeFirst().run(); advanceUntilIdle() }
+        }
+        val vm = viewModel(manual)
+        finishAll()
+        assertEquals(true, vm.uiState.value.ownership != null)
+
+        dataVersion.value = dataVersion.value + 1
+        advanceUntilIdle()
+        val hidden = StatisticsSettings(hiddenBlocks = StatisticsBlock.entries.toSet())
+        settingsFlow.value = hidden
+        advanceUntilIdle()
+        assertEquals("условие теста: полный расчёт и пересчёт по настройке", 2, pending.size)
+        pending.removeLast().run()
+        finishAll()
+
+        val afterRace = vm.uiState.value.ownership
+        dataVersion.value = dataVersion.value + 1
+        finishAll()
+        assertEquals("как после обычного пересчёта", vm.uiState.value.ownership, afterRace)
+    }
+
+    /** BUG-201: экран оставили открытым на ночь — периоды и сроки считались от вчера */
+    @Test
+    fun `новый день пересчитывает статистику, тот же — нет`() = runTest(dispatcher) {
+        val now = java.time.LocalDate.now()
+        every { refuelingDao.getRefuelingsByCarId(1) } returns flowOf(listOf(StatsFixtures.refueling(1, now.minusDays(20), 700.0)))
+        val vm = viewModel()
+        vm.setPeriod(StatisticsPeriod.MONTH)
+        advanceUntilIdle()
+        val shown = vm.uiState.value.statistics
+        assertEquals(700.0, shown.fuel!!.totalFuelCost, 0.001)
+
+        vm.refreshToday()
+        advanceUntilIdle()
+        org.junit.Assert.assertTrue(shown === vm.uiState.value.statistics)
+
+        vm.today = { now.plusDays(20) }
+        vm.refreshToday()
+        advanceUntilIdle()
+        assertEquals("заправка вышла из месяца", 0.0, vm.uiState.value.statistics.fuel?.totalFuelCost ?: 0.0, 0.001)
+    }
 }

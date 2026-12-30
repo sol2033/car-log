@@ -1,5 +1,7 @@
 package com.carlog.domain.model
 
+import com.carlog.util.UiText
+import com.carlog.R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -43,18 +45,18 @@ class BreakdownFormRulesTest {
 
     @Test
     fun `пустой пробег — обязательное поле`() {
-        assertEquals("Обязательное поле", BreakdownFormRules.mileageError(""))
-        assertEquals("Обязательное поле", BreakdownFormRules.mileageError("   "))
+        assertEquals(UiText(R.string.error_required_field), BreakdownFormRules.mileageError(""))
+        assertEquals(UiText(R.string.error_required_field), BreakdownFormRules.mileageError("   "))
     }
 
     @Test
     fun `нечисловой пробег отклоняется до сохранения, а не падает в нём`() {
-        assertEquals("Пробег вводится целым числом", BreakdownFormRules.mileageError("80к"))
-        assertEquals("Пробег вводится целым числом", BreakdownFormRules.mileageError("80,5"))
-        assertEquals("Пробег вводится целым числом", BreakdownFormRules.mileageError("-100"))
+        assertEquals(UiText(R.string.error_mileage_whole), BreakdownFormRules.mileageError("80к"))
+        assertEquals(UiText(R.string.error_mileage_whole), BreakdownFormRules.mileageError("80,5"))
+        assertEquals(UiText(R.string.error_mileage_whole), BreakdownFormRules.mileageError("-100"))
         assertEquals(
             "значение больше Int роняло toInt()",
-            "Пробег вводится целым числом",
+            UiText(R.string.error_mileage_whole),
             BreakdownFormRules.mileageError("99999999999")
         )
     }

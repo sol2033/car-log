@@ -1,11 +1,17 @@
 package com.carlog.presentation.screens.report
 
+import com.carlog.util.keepDraft
+import com.carlog.util.restoredDraft
+import android.provider.DocumentsContract
 import android.content.Context
 import android.net.Uri
+import androidx.annotation.StringRes
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.carlog.R
+import com.carlog.domain.model.WheelData
+import com.carlog.util.openForOverwrite
 import com.carlog.data.diagnostics.DiagnosticArea
 import com.carlog.data.diagnostics.DiagnosticLog
 import com.carlog.data.local.dao.AccidentDao
@@ -16,6 +22,7 @@ import com.carlog.data.local.dao.ConsumableDao
 import com.carlog.data.local.dao.ExpenseDao
 import com.carlog.data.local.dao.FineDao
 import com.carlog.data.local.dao.OilTopUpDao
+import com.carlog.data.local.dao.WheelDao
 import com.carlog.data.local.dao.PartDao
 import com.carlog.data.local.dao.RefuelingDao
 import com.carlog.data.local.dao.TollPaymentDao
@@ -77,7 +84,7 @@ data class ReportExportState(
     val report: GeneratedReport? = null,
     /** Сообщение об ошибке — id строки, чтобы показать его на языке приложения */
     val errorRes: Int? = null
-) {
+) : java.io.Serializable {
     /** Диапазон по введённому; null — ввод неполный или начало позже конца */
     val range: ReportRange?
         get() = ReportFormRules.range(rangeMode, dateFrom, dateTo, mileageFrom, mileageTo)
@@ -100,9 +107,10 @@ class ReportExportViewModel @Inject constructor(
     private val fineDao: FineDao,
     private val tollPaymentDao: TollPaymentDao,
     private val oilTopUpDao: OilTopUpDao,
+    private val wheelDao: WheelDao,
     private val appPreferences: AppPreferences,
     @DefaultDispatcher private val computationDispatcher: CoroutineDispatcher,
-    savedStateHandle: SavedStateHandle
+    private val savedStateHandle: SavedStateHandle
 ) : ViewModel() {
 
     private val carId: Long = savedStateHandle.get<Long>("carId") ?: 0L
@@ -111,6 +119,11 @@ class ReportExportViewModel @Inject constructor(
     val state: StateFlow<ReportExportState> = _state.asStateFlow()
 
     init {
+        // Выбранное переживает выгрузку процесса; машина читается заново, файл отчёта — отдельно
+        savedStateHandle.restoredDraft<ReportExportState>()?.let { _state.value = it }
+        savedStateHandle.keepDraft {
+            _state.value.copy(car = null, report = null, isGenerating = false, errorRes = null)
+        }
         viewModelScope.launch {
             val car = carDao.getCarById(carId).firstOrNull()
             // Значения по умолчанию — только в поля, которых пользователь ещё не касался:
@@ -184,12 +197,15 @@ class ReportExportViewModel @Inject constructor(
                 val source = loadSource()
                 val currency = appPreferences.currency.firstOrNull() ?: Currency.RUB
                 val oilUnit = appPreferences.oilVolumeUnit.firstOrNull() ?: OilVolumeUnit.LITERS
+                // Расход в отчёте — тем же способом, что на экране статистики этой машины
+                val fullTank = appPreferences.statisticsSettings(carId).firstOrNull()?.fullTankTracking ?: true
 
                 val document = withContext(computationDispatcher) {
                     val statistics = StatisticsCalculator.calculate(
                         source,
                         // Подписи категорий и месяцев — на языке приложения (его ставит MainActivity)
                         range.toStatisticsQuery(today, current.includeAccidents, java.util.Locale.getDefault())
+                            .copy(fullTankTracking = fullTank)
                     )
                     ReportComposer(strings, currency, today, oilUnit).compose(source, statistics, options)
                 }
@@ -223,6 +239,8 @@ class ReportExportViewModel @Inject constructor(
                     GeneratedReport(file, format, pages)
                 }
                 ensureActive()
+                // Пока открыт системный диалог сохранения, приложение могут выгрузить
+                savedStateHandle[KEY_REPORT_PATH] = report.file.absolutePath
                 _state.update { it.copy(isGenerating = false, report = report) }
             } catch (e: CancellationException) {
                 throw e
@@ -235,16 +253,29 @@ class ReportExportViewModel @Inject constructor(
 
     /** Копирует готовый отчёт туда, куда пользователь выбрал в системном диалоге */
     fun saveTo(uri: Uri, onResult: (Boolean) -> Unit) {
-        val file = _state.value.report?.file ?: return
+        val file = _state.value.report?.file
+            ?: savedStateHandle.get<String>(KEY_REPORT_PATH)?.let(::File)
         viewModelScope.launch {
             val ok = withContext(Dispatchers.IO) {
                 runCatching {
-                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                    if (file == null || !file.isFile) {
+                        deleteIfEmpty(uri)
+                        error("report is gone")
+                    }
+                    context.contentResolver.openForOverwrite(uri)?.use { out ->
                         file.inputStream().use { it.copyTo(out) }
                     } ?: error("no stream")
                 }.onFailure { DiagnosticLog.recordError(DiagnosticArea.EXPORT, "report_save_failed", it) }.isSuccess
             }
             onResult(ok)
+        }
+    }
+
+    /** Диалог уже создал файл, а записать в него нечего. Непустой не трогаем: это чужой, выбранный для замены */
+    private fun deleteIfEmpty(uri: Uri) {
+        runCatching {
+            val size = context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize }
+            if (size == 0L) DocumentsContract.deleteDocument(context.contentResolver, uri)
         }
     }
 
@@ -261,12 +292,18 @@ class ReportExportViewModel @Inject constructor(
         fines = fineDao.getFinesByCarId(carId).firstOrNull() ?: emptyList(),
         tollPayments = tollPaymentDao.getTollPaymentsByCarId(carId).firstOrNull() ?: emptyList(),
         oilTopUps = oilTopUpDao.getTopUpsByCarId(carId).firstOrNull() ?: emptyList(),
+        wheelItems = wheelDao.getItems(carId).firstOrNull() ?: emptyList(),
+        wheels = WheelData(
+            wheelDao.getSets(carId).firstOrNull().orEmpty(), wheelDao.getItems(carId).firstOrNull().orEmpty(),
+            wheelDao.getUsages(carId).firstOrNull().orEmpty()
+        ),
         oilEnabled = appPreferences.oilConsumptionEnabled.firstOrNull() ?: true
     )
 
     companion object {
         /** Папка в cacheDir; та же прописана в `file_paths.xml` для FileProvider */
         const val REPORTS_DIR = "reports"
+        private const val KEY_REPORT_PATH = "report_path"
     }
 }
 
@@ -274,6 +311,13 @@ enum class ReportRangeMode { ALL_TIME, DATES, MILEAGE }
 
 /** Правила формы экспорта — чистые функции, проверяются тестами */
 object ReportFormRules {
+
+    /** Почему диапазон не годится: пробег не введён или введено не число — не то же, что «начало позже конца» */
+    @StringRes
+    fun rangeError(mode: ReportRangeMode, mileageFrom: String, mileageTo: String): Int =
+        if (mode == ReportRangeMode.MILEAGE &&
+            (mileageFrom.toMileageOrNull() == null || mileageTo.toMileageOrNull() == null)
+        ) R.string.stats_mileage_range_error else R.string.report_range_invalid
 
     fun range(
         mode: ReportRangeMode,

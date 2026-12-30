@@ -71,6 +71,17 @@ class EventCompositionTest {
     }
 
     @Test
+    fun `запчасти общей суммой рядом с расходниками дают событию выбранный тип`() {
+        fun types(fallback: MaintenanceType?, unlisted: Double, parts: List<MaintenanceType> = emptyList()) =
+            EventComposition.typesOf(fallback, hasConsumables = true, partTypes = parts, unlistedCost = unlisted)
+        assertEquals(listOf(to, tuning), types(tuning, 20_000.0))
+        assertEquals("без типа — ремонт, как и деньги", listOf(to, repair), types(null, 20_000.0))
+        assertEquals(listOf(to), types(to, 20_000.0))
+        assertEquals("хвост сложения — не запчасти", listOf(to), types(tuning, 0.0001))
+        assertEquals("у списка типы свои", listOf(to, repair), types(tuning, 20_000.0, listOf(repair)))
+    }
+
+    @Test
     fun `запчасть без типа считается ремонтом`() {
         assertEquals(repair, EventComposition.typeOfPart(null))
         assertEquals(repair, EventComposition.typeOfPart("ЧУШЬ"))
@@ -137,6 +148,8 @@ class EventCompositionTest {
 
     @Test
     fun `позиции дороже стоимости события не ломают итог`() {
+        // Запасной категории снимать нечего — лишнее снимается с самих позиций.
+        // Раньше «Ремонт» уходил в −2 000, а доля тюнинга на диаграмме — за 100%
         val split = EventComposition.split(
             partsCost = 8_000.0,
             fallbackType = repair,
@@ -145,8 +158,51 @@ class EventCompositionTest {
         )
 
         assertEquals(8_000.0, split.total, 0.001)
-        assertEquals(10_000.0, split.modification, 0.001)
-        assertEquals(-2_000.0, split.repair, 0.001)
+        assertEquals(8_000.0, split.modification, 0.001)
+        assertEquals(0.0, split.repair, 0.001)
+    }
+
+    @Test
+    fun `лишнее снимается сначала с запасной категории`() {
+        // Цену запчасти ремонта подняли на её экране на 500
+        val split = EventComposition.split(
+            partsCost = 3_000.0,
+            fallbackType = repair,
+            consumableCosts = listOf(1_000.0),
+            partPrices = listOf(repair to 2_500.0)
+        )
+
+        assertEquals(1_000.0, split.scheduledService, 0.001)
+        assertEquals(2_000.0, split.repair, 0.001)
+        assertEquals(3_000.0, split.total, 0.001)
+    }
+
+    @Test
+    fun `остаток снимается с прочих категорий пропорционально`() {
+        val split = EventComposition.split(
+            partsCost = 3_000.0,
+            fallbackType = repair,
+            consumableCosts = listOf(2_000.0),
+            partPrices = listOf(repair to 500.0, tuning to 2_000.0)
+        )
+
+        // Сначала весь «Ремонт» (500), затем 1 000 поровну с ТО и тюнинга
+        assertEquals(0.0, split.repair, 0.001)
+        assertEquals(1_500.0, split.scheduledService, 0.001)
+        assertEquals(1_500.0, split.modification, 0.001)
+        assertEquals(3_000.0, split.total, 0.001)
+    }
+
+    @Test
+    fun `нулевая стоимость события при позициях с ценой — пустая раскладка`() {
+        val split = EventComposition.split(
+            partsCost = 0.0,
+            fallbackType = repair,
+            consumableCosts = listOf(1_000.0),
+            partPrices = emptyList()
+        )
+
+        assertEquals(EventCostSplit.EMPTY, split)
     }
 
     @Test

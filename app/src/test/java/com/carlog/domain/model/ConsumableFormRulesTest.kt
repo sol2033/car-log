@@ -49,13 +49,10 @@ class ConsumableFormRulesTest {
     }
 
     @Test
-    fun `хватает одного интервала — по пробегу или по сроку`() {
+    fun `любой интервал можно выключить`() {
         assertTrue(canAdd("Колодки тормозные передние", intervalMileage = "40000", intervalDays = ""))
         assertTrue(canAdd("Аккумулятор", intervalMileage = "", intervalDays = "1825"))
-        assertFalse(
-            "без единого интервала напоминать не о чем",
-            canAdd("Аккумулятор", intervalMileage = "", intervalDays = "")
-        )
+        assertTrue("выключены оба — запись без напоминаний", canAdd("Аккумулятор", intervalMileage = "", intervalDays = ""))
     }
 
     @Test
@@ -182,5 +179,17 @@ class ConsumableFormRulesTest {
     fun `пустой и нечисловой пробег замены отклоняются`() {
         assertEquals(ReplacementProblem.MILEAGE_INVALID, ConsumableFormRules.replacementProblem(90_000, installedAt, "", installedAt))
         assertEquals(ReplacementProblem.MILEAGE_INVALID, ConsumableFormRules.replacementProblem(90_000, installedAt, "abc", installedAt))
+    }
+
+    /** BUG-074: отрицательная стоимость уменьшала расходы, а опечатка в интервале терялась молча */
+    @Test
+    fun `отрицательная стоимость, объём не больше нуля и опечатка в интервале не принимаются`() {
+        val oil = "Масло в двигателе"
+        assertFalse(canAdd("Фильтр масляный", cost = "-100"))
+        assertTrue("бесплатная позиция бывает", canAdd("Фильтр масляный", cost = "0"))
+        assertFalse(canAdd(oil, volume = "0"))
+        assertFalse(canAdd(oil, volume = "-4"))
+        assertFalse(canAdd(oil, volume = "4", intervalMileage = "10.000", intervalDays = "365"))
+        assertFalse(canAdd(oil, volume = "4", intervalMileage = "10000", intervalDays = "год"))
     }
 }

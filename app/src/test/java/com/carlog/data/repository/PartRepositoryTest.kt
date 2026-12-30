@@ -34,7 +34,7 @@ class PartRepositoryTest {
     private val breakdownDao = mockk<BreakdownDao>(relaxed = true)
     private val accidentDao = mockk<AccidentDao>(relaxed = true)
 
-    private val repository = PartRepository(partDao, breakdownDao, accidentDao, ImmediateTransaction)
+    private val repository = PartRepository(partDao, breakdownDao, accidentDao, mockk(relaxed = true), ImmediateTransaction)
 
     private val part = Part(
         id = 7,
@@ -223,7 +223,7 @@ class PartRepositoryTest {
     @Test
     fun `сбой записи — копии фото удаляются, ошибка доходит до экрана`() = runTest {
         val photo = folder.newFile("IMG_original.jpg").apply { writeText("jpeg") }
-        val failing = PartRepository(partDao, breakdownDao, accidentDao, object : DbTransaction {
+        val failing = PartRepository(partDao, breakdownDao, accidentDao, mockk(relaxed = true), object : DbTransaction {
             override suspend fun <R> run(block: suspend () -> R): R = throw IllegalStateException("disk full")
         })
 

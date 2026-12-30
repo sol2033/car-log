@@ -1,5 +1,8 @@
 package com.carlog.presentation.screens.expenses
 
+import com.carlog.util.formatCurrency
+import com.carlog.presentation.components.ActionErrorToast
+import com.carlog.presentation.components.storedLabel
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -16,7 +19,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.compose.ui.text.style.TextAlign
 import com.carlog.R
+import com.carlog.util.formatNumber
+import com.carlog.presentation.components.MovedExpenseNote
 import com.carlog.domain.model.Expense
 import java.text.SimpleDateFormat
 import java.util.*
@@ -28,6 +34,7 @@ fun ExpenseDetailScreen(
     onNavigateToEdit: (Long, Long) -> Unit,
     viewModel: ExpenseDetailViewModel = hiltViewModel()
 ) {
+    ActionErrorToast(viewModel.actionErrors)
     val expense by viewModel.expense.collectAsState()
     val car by viewModel.car.collectAsState()
     val deleteSuccess by viewModel.deleteSuccess.collectAsState()
@@ -117,7 +124,7 @@ private fun ExpenseDetailContent(
     expense: Expense,
     modifier: Modifier = Modifier
 ) {
-    val dateFormat = remember { SimpleDateFormat("dd MMMM yyyy", Locale("ru")) }
+    val dateFormat = remember { SimpleDateFormat("dd MMMM yyyy", Locale.getDefault()) }
     
     Column(
         modifier = modifier
@@ -140,13 +147,13 @@ private fun ExpenseDetailContent(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = "Стоимость",
+                    text = stringResource(R.string.cost_title),
                     style = MaterialTheme.typography.labelMedium,
                     color = Color(0xFF2196F3)
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = String.format("%.0f ₽", expense.cost),
+                    text = formatCurrency(expense.cost),
                     style = MaterialTheme.typography.displaySmall,
                     fontWeight = FontWeight.Bold,
                     color = Color(0xFF2196F3)
@@ -156,26 +163,27 @@ private fun ExpenseDetailContent(
         
         // Основная информация
         InfoSection(
-            title = "Основная информация",
+            title = stringResource(R.string.basic_information),
             icon = Icons.Default.Info
         ) {
-            InfoRow("Дата", dateFormat.format(Date(expense.date)))
-            InfoRow("Пробег", "${expense.mileage} км")
-            InfoRow("Название", expense.title ?: "Без названия")
-            InfoRow("Категория", expense.category)
+            InfoRow(stringResource(R.string.report_col_date), dateFormat.format(Date(expense.date)))
+            InfoRow(stringResource(R.string.report_col_mileage), stringResource(R.string.value_km, formatNumber(expense.mileage)))
+            InfoRow(stringResource(R.string.name_label), expense.title ?: stringResource(R.string.untitled))
+            InfoRow(stringResource(R.string.report_col_category), storedLabel(expense.category))
+            MovedExpenseNote(expense.category)
         }
         
         // Информация о сервисе
         if (expense.serviceName != null || expense.serviceAddress != null) {
             InfoSection(
-                title = "Информация о сервисе",
+                title = stringResource(R.string.service_info_title),
                 icon = Icons.Default.Store
             ) {
                 if (expense.serviceName != null) {
-                    InfoRow("Название", expense.serviceName)
+                    InfoRow(stringResource(R.string.name_label), expense.serviceName)
                 }
                 if (expense.serviceAddress != null) {
-                    InfoRow("Адрес", expense.serviceAddress)
+                    InfoRow(stringResource(R.string.address_label), expense.serviceAddress)
                 }
             }
         }
@@ -183,7 +191,7 @@ private fun ExpenseDetailContent(
         // Заметки
         if (expense.notes != null) {
             InfoSection(
-                title = "Заметки",
+                title = stringResource(R.string.notes),
                 icon = Icons.Default.Description
             ) {
                 Text(
@@ -205,13 +213,13 @@ private fun ExpenseDetailContent(
             ) {
                 val createdFormat = remember { SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()) }
                 Text(
-                    text = "Создано: ${createdFormat.format(Date(expense.createdAt))}",
+                    text = stringResource(R.string.created_at, createdFormat.format(Date(expense.createdAt))),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 if (expense.updatedAt != expense.createdAt) {
                     Text(
-                        text = "Обновлено: ${createdFormat.format(Date(expense.updatedAt))}",
+                        text = stringResource(R.string.updated_at, createdFormat.format(Date(expense.updatedAt))),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -269,7 +277,7 @@ private fun InfoRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Text(
             text = label,
@@ -279,7 +287,9 @@ private fun InfoRow(
         Text(
             text = value,
             style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Medium
+            fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1f)
         )
     }
 }

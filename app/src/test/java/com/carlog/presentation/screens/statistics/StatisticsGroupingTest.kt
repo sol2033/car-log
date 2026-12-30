@@ -166,6 +166,26 @@ class StatisticsGroupingTest {
         assertEquals(listOf("ТО" to 3_000.0), repairs.maintenanceTypeDistribution.map { it.category to it.amount })
     }
 
+    /** BUG-272: отдельной запчасти в круге по типам не было, хотя в «Запчасти и работа» она есть */
+    @Test
+    fun `отдельная запчасть в распределении по типам — ремонт, суммы двух кругов сходятся`() {
+        val date = LocalDate.of(2026, 5, 10)
+        val tuning = Breakdown(
+            id = 7, carId = 1, title = "Фаркоп", description = "", breakdownDate = at(date),
+            breakdownMileage = 90_000, maintenanceType = "MODIFICATION", partsCost = 3_000.0, totalCost = 3_000.0
+        )
+        val generator = Part(
+            id = 50, carId = 1, name = "Генератор", installDate = at(date), installMileage = 90_000,
+            installationType = "Сервис", price = 9_800.0, servicePrice = 1_000.0
+        )
+        val repairs = StatisticsCalculator.calculate(
+            source(breakdowns = listOf(tuning), parts = listOf(generator)),
+            query(LocalDate.of(2026, 1, 1), LocalDate.of(2026, 12, 31), StatisticsGrouping.BY_MONTH_YEAR)
+        ).repairs!!
+        assertEquals(listOf(9_800.0, 3_000.0), repairs.maintenanceTypeDistribution.map { it.amount })
+        assertEquals(repairs.partsVsLaborDistribution.first().amount, repairs.maintenanceTypeDistribution.sumOf { it.amount }, 0.001)
+    }
+
     // --- Запчасть события с датой вне периода события ---
 
     @Test

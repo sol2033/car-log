@@ -1,5 +1,7 @@
 package com.carlog.presentation.screens.breakdowns
 
+import com.carlog.presentation.components.ListWithFabPadding
+import com.carlog.presentation.components.maintenanceTypeLabel
 import com.carlog.presentation.components.consumablesRemovedNote
 import com.carlog.data.repository.ConsumableDeletePlan
 import com.carlog.presentation.components.ConsumableDeleteDialog
@@ -20,11 +22,16 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.compose.ui.text.style.TextOverflow
 import com.carlog.R
+import com.carlog.util.formatNumber
+import com.carlog.util.formatCurrency
+import com.carlog.presentation.components.ActionErrorToast
 import com.carlog.domain.model.Breakdown
 import com.carlog.domain.model.MaintenanceType
 import java.text.SimpleDateFormat
 import java.util.*
+import com.carlog.presentation.components.text
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -35,6 +42,7 @@ fun BreakdownsScreen(
     onNavigateToBreakdownDetail: (Long, Long) -> Unit,
     viewModel: BreakdownsViewModel = hiltViewModel()
 ) {
+    ActionErrorToast(viewModel.actionErrors)
     val uiState by viewModel.uiState.collectAsState()
     
     Scaffold(
@@ -109,7 +117,7 @@ fun BreakdownsScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = uiState.error ?: "Ошибка загрузки",
+                            text = uiState.error?.text() ?: stringResource(R.string.error_loading),
                             color = MaterialTheme.colorScheme.error
                         )
                     }
@@ -132,16 +140,16 @@ fun BreakdownsScreen(
                             )
                             Text(
                                 text = if (uiState.selectedMaintenanceType == null) {
-                                    "Записей пока нет"
+                                    stringResource(R.string.events_empty)
                                 } else {
-                                    "Записей этого типа пока нет"
+                                    stringResource(R.string.events_empty_type)
                                 },
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             if (uiState.selectedMaintenanceType == null) {
                                 Text(
-                                    text = "Нажмите +, чтобы добавить первую запись",
+                                    text = stringResource(R.string.events_empty_hint),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -153,7 +161,7 @@ fun BreakdownsScreen(
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp),
+                        contentPadding = ListWithFabPadding,
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         items(
@@ -164,7 +172,9 @@ fun BreakdownsScreen(
                                 breakdown = breakdown,
                                 types = uiState.typesOf(breakdown),
                                 onBreakdownClick = { onNavigateToBreakdownDetail(carId, breakdown.id) },
-                                onDelete = { restore -> viewModel.deleteBreakdown(breakdown, restore) },
+                                onDelete = { restore, parts ->
+                                    viewModel.deleteBreakdown(breakdown, restore, parts)
+                                },
                                 loadDeletePlan = { viewModel.deletePlan(breakdown) }
                             )
                         }
@@ -180,7 +190,7 @@ private fun BreakdownCard(
     breakdown: Breakdown,
     types: List<MaintenanceType>,
     onBreakdownClick: () -> Unit,
-    onDelete: (restorePredecessors: Boolean) -> Unit,
+    onDelete: (restorePredecessors: Boolean, deleteParts: Boolean) -> Unit,
     loadDeletePlan: suspend () -> ConsumableDeletePlan
 ) {
     var showDeleteDialog by remember { mutableStateOf(false) }
@@ -192,8 +202,8 @@ private fun BreakdownCard(
     ElevatedCard(
         onClick = onBreakdownClick,
         modifier = Modifier.fillMaxWidth(),
-        // Свой фон рисуем кистью, поэтому у самой карточки его быть не должно
-        colors = CardDefaults.elevatedCardColors(containerColor = Color.Transparent)
+        // Фон рисуем кистью, а под ней — непрозрачный: сквозь прозрачную карточку видна её тень серой рамкой
+        colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column(
             modifier = Modifier
@@ -208,7 +218,7 @@ private fun BreakdownCard(
                 Column(modifier = Modifier.weight(1f)) {
                     // Все типы события, а не один: «ТО · Ремонт» — это один заезд в сервис
                     Text(
-                        text = types.joinToString(" · ") { it.getDisplayName() },
+                        text = types.map { maintenanceTypeLabel(it) }.joinToString(" · "),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontWeight = FontWeight.Bold
@@ -220,18 +230,21 @@ private fun BreakdownCard(
                     )
                     if (breakdown.isWarrantyRepair) {
                         Text(
-                            text = "Гарантийный ремонт",
+                            text = stringResource(R.string.warranty_repair_label),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.Bold
                         )
                     }
-                    Text(
-                        text = breakdown.description,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2
-                    )
+                    if (breakdown.description.isNotBlank()) {
+                        Text(
+                            text = breakdown.description,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
             
@@ -243,7 +256,7 @@ private fun BreakdownCard(
             ) {
                 Column {
                     Text(
-                        text = "Дата:",
+                        text = stringResource(R.string.date_colon),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -255,12 +268,12 @@ private fun BreakdownCard(
                 
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
-                        text = "Пробег:",
+                        text = stringResource(R.string.mileage),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = "${breakdown.breakdownMileage} км",
+                        text = stringResource(R.string.value_km, formatNumber(breakdown.breakdownMileage)),
                         style = MaterialTheme.typography.bodyMedium
                     )
                 }
@@ -283,11 +296,11 @@ private fun BreakdownCard(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "Запчасти:",
+                            text = stringResource(R.string.parts_label),
                             style = MaterialTheme.typography.bodySmall
                         )
                         Text(
-                            text = "₽%.2f".format(breakdown.partsCost),
+                            text = formatCurrency(breakdown.partsCost),
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -297,11 +310,11 @@ private fun BreakdownCard(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "Работа:",
+                            text = stringResource(R.string.labor_colon),
                             style = MaterialTheme.typography.bodySmall
                         )
                         Text(
-                            text = if (breakdown.isWarrantyRepair) "ремонт по гарантии" else "₽%.2f".format(breakdown.serviceCost ?: 0.0),
+                            text = if (breakdown.isWarrantyRepair) stringResource(R.string.warranty_repair_value) else formatCurrency(breakdown.serviceCost ?: 0.0),
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -312,12 +325,12 @@ private fun BreakdownCard(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "Итого:",
+                            text = stringResource(R.string.total_label),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "₽%.2f".format(breakdown.totalCost),
+                            text = formatCurrency(breakdown.totalCost),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.error
@@ -342,7 +355,7 @@ private fun BreakdownCard(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = "Сервис:",
+                            text = stringResource(R.string.service),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                             fontWeight = FontWeight.Bold
@@ -372,7 +385,7 @@ private fun BreakdownCard(
                 IconButton(onClick = { showDeleteDialog = true }) {
                     Icon(
                         Icons.Default.Delete,
-                        contentDescription = "Удалить",
+                        contentDescription = stringResource(R.string.delete),
                         tint = MaterialTheme.colorScheme.error
                     )
                 }

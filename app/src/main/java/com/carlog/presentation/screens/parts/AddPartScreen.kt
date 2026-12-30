@@ -1,5 +1,7 @@
 package com.carlog.presentation.screens.parts
 
+import com.carlog.presentation.components.rememberExitGuard
+import com.carlog.presentation.components.installationTypeLabel
 import com.carlog.util.PickerDates
 import com.carlog.util.toDecimalOrNull
 import androidx.compose.foundation.layout.*
@@ -20,12 +22,18 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.carlog.R
+import com.carlog.presentation.components.ErrorText
+import com.carlog.presentation.components.rememberTapSource
+import com.carlog.util.moneyLabel
+import com.carlog.util.formatCurrency
+import com.carlog.presentation.components.FormError
 import com.carlog.presentation.components.QuantityPriceFields
 import com.carlog.presentation.components.AttachmentsPicker
 import com.carlog.presentation.components.NameSuggestionChips
 import java.text.SimpleDateFormat
 import java.util.*
 import com.carlog.presentation.components.MoneyVisualTransformation
+import com.carlog.presentation.components.text
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -42,7 +50,10 @@ fun AddPartScreen(
         }
     }
     
+    val exit = rememberExitGuard(viewModel.edits, onNavigateBack)
+
     Scaffold(
+        modifier = exit.modifier,
         topBar = {
             TopAppBar(
                 title = {
@@ -52,7 +63,7 @@ fun AddPartScreen(
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
+                    IconButton(onClick = exit.leave) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
                     }
                 },
@@ -96,7 +107,7 @@ fun AddPartScreen(
                     onValueChange = viewModel::updateName,
                     label = { Text(stringResource(R.string.part_name)) },
                     isError = state.nameError != null,
-                    supportingText = state.nameError?.let { { Text(it) } },
+                    supportingText = state.nameError?.let { { ErrorText(it) } },
                     modifier = Modifier.fillMaxWidth()
                 )
                 
@@ -129,11 +140,13 @@ fun AddPartScreen(
                     onValueChange = {},
                     label = { Text(stringResource(R.string.install_date)) },
                     readOnly = true,
+                    interactionSource = rememberTapSource { showDatePicker = true },
                     trailingIcon = {
-                        IconButton(onClick = { showDatePicker = true }) {
+                        IconButton(onClick = { showDatePicker = true }, enabled = !state.isPartOfEvent) {
                             Icon(Icons.Default.DateRange, stringResource(R.string.select_date))
                         }
                     },
+                    enabled = !state.isPartOfEvent,
                     modifier = Modifier.fillMaxWidth()
                 )
                 
@@ -168,19 +181,33 @@ fun AddPartScreen(
                 OutlinedTextField(
                     value = state.installMileage,
                     onValueChange = viewModel::updateInstallMileage,
+                    enabled = !state.isPartOfEvent,
                     label = { Text(stringResource(R.string.install_mileage)) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     isError = state.installMileageError != null,
-                    supportingText = state.installMileageError?.let { { Text(it) } },
+                    supportingText = state.installMileageError?.let { { ErrorText(it) } },
                     modifier = Modifier.fillMaxWidth()
                 )
                 
+                if (state.isPartOfEvent) {
+                    Text(
+                        text = stringResource(R.string.position_when_in_event_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
                 Text(
                     text = stringResource(R.string.installation_type_label),
                     style = MaterialTheme.typography.bodyMedium
                 )
                 
-                Row(
+                if (state.isAccidentPart) {
+                    Text(
+                        text = installationTypeLabel(state.installationType),
+                        style = MaterialTheme.typography.bodyLarge
+                    )
+                } else Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -209,22 +236,30 @@ fun AddPartScreen(
                 QuantityPriceFields(
                     value = state.priceInput,
                     onValueChange = viewModel::updatePriceInput,
-                    priceLabel = stringResource(R.string.part_price),
-                    priceError = state.priceError,
+                    priceLabel = moneyLabel(R.string.part_price),
+                    priceError = state.priceError?.text(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 
                 if (state.installationType == "Сервис") {
-                    OutlinedTextField(
-                        value = state.servicePrice,
-                        onValueChange = viewModel::updateServicePrice,
-                        label = { Text(stringResource(R.string.service_price)) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        visualTransformation = MoneyVisualTransformation,
-                        isError = state.servicePriceError != null,
-                        supportingText = state.servicePriceError?.let { { Text(it) } },
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    if (state.isPartOfEvent) {
+                        Text(
+                            text = stringResource(R.string.part_service_in_event_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        OutlinedTextField(
+                            value = state.servicePrice,
+                            onValueChange = viewModel::updateServicePrice,
+                            label = { Text(moneyLabel(R.string.service_price)) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            visualTransformation = MoneyVisualTransformation,
+                            isError = state.servicePriceError != null,
+                            supportingText = state.servicePriceError?.let { { ErrorText(it) } },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                     
                     Column {
                         OutlinedTextField(
@@ -248,7 +283,7 @@ fun AddPartScreen(
                 }
                 
                 val totalCost = (state.priceInput.total ?: 0.0) +
-                        (state.servicePrice.toDecimalOrNull() ?: 0.0)
+                        (state.servicePrice.toDecimalOrNull()?.takeUnless { state.isPartOfEvent } ?: 0.0)
                 
                 if (totalCost > 0) {
                     Card(
@@ -268,7 +303,7 @@ fun AddPartScreen(
                                 style = MaterialTheme.typography.titleMedium
                             )
                             Text(
-                                text = "₽%.2f".format(totalCost),
+                                text = formatCurrency(totalCost),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.primary
                             )
@@ -297,13 +332,7 @@ fun AddPartScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
                 
-                if (state.error != null) {
-                    Text(
-                        text = state.error!!,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
+                FormError(state.error)
                 
                 Button(
                     onClick = viewModel::savePart,

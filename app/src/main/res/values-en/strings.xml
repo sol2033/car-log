@@ -20,30 +20,28 @@
     <string name="info_cars_content">Here you manage your cars. You can:\n\n• Add new cars with photos and detailed information (make, model, VIN, license plate, fuel type, gas equipment, etc.)\n• Edit car information\n• Delete cars (all related records will also be deleted)\n\nThe car card is the entry point to every section: parts, maintenance, accidents, consumables, refuelings, other expenses, documents and statistics.\n\nThe current mileage is maintained automatically — it always equals the maximum mileage across all records. You can update it manually with the update-mileage button on the card. If you enter a value below the current one, the app warns you and asks for confirmation: once confirmed, records with a higher mileage are lowered to the new value as well — otherwise the previous maximum would come back automatically.</string>
     
     <string name="info_consumables_title">Consumables</string>
-    <string name="info_consumables_content">Section for tracking consumable materials:\n\n• 11 standard categories are always visible: engine oil, transmission oil/fluid, brake and coolant fluids, filters (oil, air, fuel, cabin), front and rear brake pads, battery\n• About 30 more optional categories (spark plugs, belts, discs, tires, wiper blades, bulbs, etc.) can be enabled in the section settings\n• For each consumable you specify installation date, mileage, manufacturer, part number, cost (volume for fluids)\n• Replacement intervals by mileage and/or time; custom values can be set in the section settings\n• Traffic-light status on the card: green — all good, yellow — more than half of the resource used, red — replacement is due very soon or overdue\n• Replacement history for each category\n\nThe best way to replace a consumable is via its details screen (the \"Replace\" button) or via scheduled maintenance — the old consumable is archived automatically.\n\nDirect adding also works: if the category already has an active consumable, it is archived as replaced.
-
-Oil consumption: the engine oil screen has a \"Top up oil\" button, and on replacement you are asked how much the level dropped (in ml or by dipstick). Consumption in L/1000 km is calculated per oil and on average. Tracking can be turned off in settings.</string>
+    <string name="info_consumables_content">Section for tracking consumable materials:\n\n• 11 standard categories are always visible: engine oil, transmission oil/fluid, brake and coolant fluids, filters (oil, air, fuel, cabin), front and rear brake pads, battery\n• About 30 more optional categories (spark plugs, belts, brake discs, wiper blades, bulbs, etc.) can be enabled in the section settings, separately for each car\n• Tires and rims live in “Wheels”: seasonal sets, a spare, replacement and rotation; only what is on the car accumulates mileage\n• In the oil form you can note an additive — its price is included in the cost\n• For each consumable you specify installation date, mileage, manufacturer, part number, cost (volume for fluids)\n• Replacement intervals by mileage and/or time; custom values can be set in the section settings, where an unneeded interval can be turned off\n• Traffic-light status on the card: green — all good, yellow — more than half of the resource used, red — replacement is due very soon or overdue\n• Replacement history for each category\n\nThe best way to replace a consumable is via its details screen (the \"Replace\" button) or via scheduled maintenance — the old consumable is archived automatically.\n\nDirect adding also works: if the category already has an active consumable, it is archived as replaced.\n\nOil consumption: the engine oil screen has a \"Top up oil\" button, and on replacement you are asked how much the level dropped (in ml or by dipstick). Consumption in L/1000 km is calculated per oil and on average. Tracking can be turned off in settings.</string>
     
     <string name="info_parts_title">Parts</string>
     <string name="info_parts_content">Accounting for all parts and assemblies of the car:\n\n• Adding parts with indication of name, manufacturer, part number\n• Installation date and current mileage\n• Cost of the part and installation work\n• Mark about breakdown with indication of date and mileage\n• Ability to replace the part (creates a new record, the old one is marked as broken)\n• Part photos\n• Notes and comments\n\nThis allows you to keep a complete history of all installed parts and track their reliability.</string>
     
     <string name="info_breakdowns_title">Breakdowns</string>
-    <string name="info_breakdowns_content">A single log of all work done on the car. Each record has one of three types:\n\n• Repair — fixing a breakdown (can be marked as warranty repair)\n• Scheduled maintenance — requires at least one replaced consumable; old consumables of the same categories are archived automatically\n• Modification — upgrades and improvements\n\nA record includes name, description, date and mileage, parts cost (as a total amount or as a list of specific parts — they will appear in the Parts section), service work cost, service name and address, photos and notes.\n\nHelps track all work on the car and plan the maintenance budget.</string>
+    <string name="info_breakdowns_content">A single log of all work done on the car: repairs, maintenance and modifications. One visit to the service is one record, even if it included several kinds of work.\n\nThe type follows from the contents:\n\n• Consumables (oil, filters, pads) mean scheduled maintenance. Old consumables of the same categories are archived automatically\n• Parts mean repair or modification: you choose it in the part window\n• Neither (diagnostics, wheel alignment) — you choose the type yourself\n\nA record includes name, description, date and mileage, parts cost (as a total or as a list — the parts will appear in the Parts section), service work (as a total or as a list of jobs), service name and address, photos, PDF and notes. A repair can be marked as warranty — its work is then not counted.\n\nHelps track all work on the car and plan the maintenance budget.</string>
     
     <string name="info_accidents_title">Accidents</string>
     <string name="info_accidents_content">Accounting for road traffic accidents:\n\n• Date, mileage and place of the accident\n• Damage description and severity (minor / medium / serious / total)\n• Your role: at fault or victim (the at-fault party can only receive a KASKO payout)\n• Insurance payouts: OSAGO, KASKO, from the culprit\n• Repair cost — as a total amount or as a list of parts (they will appear in the Parts section marked \"Accident\")\n• Photos from the scene and one PDF document (e.g. the accident report) — it can be opened from the details screen\n\nAccident expenses appear in statistics as a separate category that can be excluded from calculations.</string>
     
     <string name="info_refueling_title">Refueling</string>
-    <string name="info_refueling_content">Accounting for all car refuelings:\n\n• Date, mileage and refueling location\n• Fuel volume and type (gasoline grades, diesel, gas with LPG/CNG equipment — CNG in m³; charges in kWh for electric cars)\n• Cost per unit or total cost (the other one is calculated automatically)\n\nAverage consumption is calculated automatically: all refuelings except the first are divided by the distance driven between them. No need to mark a \"full tank\". Gasoline grades are counted together, gas and gasoline separately. For a car with gas equipment, enter the distance driven on this fuel in each refueling — otherwise consumption is estimated from the total mileage.\n\nIf the tank (cylinder, battery) capacity is set in the car card, the range per tank is shown too.\n\nMissed a refueling? Tap \"Restart calculation\" next to the average consumption.</string>
+    <string name="info_refueling_content">Accounting for all car refuelings:\n\n• Date, mileage and refueling location\n• Fuel volume and type (gasoline grades, diesel, gas with LPG/CNG equipment — CNG in m³; charges in kWh for electric cars)\n• Cost per unit or total cost (the other one is calculated automatically)\n• Additive and AdBlue (for diesel) — as a separate amount: price per liter and consumption are not affected\n\nAverage consumption is calculated automatically. It is most accurate between two full-tank refuelings: fill up the same way every time and turn that mark on. If you did not fill up completely, just turn it off. Full-tank tracking can be disabled in Statistics, under Customize: then all refuelings except the first are divided by the distance driven between them. Gasoline grades are counted together, gas and gasoline separately. For a car with gas equipment, enter the distance driven on this fuel in each refueling — otherwise consumption is estimated from the total mileage.\n\nIf the tank (cylinder, battery) capacity is set in the car card, the range per tank is shown too.\n\nMissed a refueling? Tap the circular arrow next to the average consumption and choose \"The next refueling\".</string>
     
     <string name="info_expenses_title">Other Expenses</string>
-    <string name="info_expenses_content">Accounting for all other car expenses:\n\n• Categories: self car wash, accessories, car audio, interior detailing, wheels, tires, other\n• Date, mileage, name and amount of the expense\n• Service information (name, address)\n• Notes\n\nInsurance, technical inspection and vehicle tax are tracked separately — in the Documents section.\n\nAllows you to keep a complete record of all car expenses and analyze their structure.</string>
+    <string name="info_expenses_content">Accounting for all other car expenses:\n\n• Categories: self car wash, accessories, car audio, interior detailing, tire service, other\n• Date, mileage, name and amount of the expense\n• Service information (name, address)\n• Notes\n\nInsurance, technical inspection and vehicle tax are tracked separately — in the Documents section.\n\nAllows you to keep a complete record of all car expenses and analyze their structure.</string>
     
     <string name="info_documents_title">Documents</string>
     <string name="info_documents_content">Keep track of your car documents\' validity:\n\n• Standard types: OSAGO, KASKO, vehicle tax — their tiles are always visible; plus any custom documents via the \"Other\" type\n• For policies the type and expiry date are required; optional: number, insurer, start date, cost, photo, notes\n• For the tax you enter the last assessment date (usually the car registration date) — the app will remind you of the next assessment a year later; the tax has no number or organization fields\n• Traffic-light status: green — more than 30 days left, yellow — 30 days or less, red — 7 days or less or expired\n• The \"Renew\" button archives the old document and creates a new one — the History tab shows how the policy price changes year over year\n• There is always exactly one active document of each standard type\n\nDocument costs appear in statistics as a separate \"Insurance and taxes\" category.</string>
 
     <string name="info_statistics_title">Statistics</string>
-    <string name="info_statistics_content">Detailed car statistics — five tabs:\n\n• General: expense distribution by category, spending trend, cost per km, average km per day and month, the most expensive month\n• Fuel: average consumption, volumes and costs by fuel type, charts\n• Repairs: amounts and counts, parts vs labor breakdown, distribution by work type\n• Other expenses: structure by category, top 5\n• Consumables: average maintenance cost, expenses by category\n\nFilters apply to every tab: period (or a specific month), mileage range, exclude accidents. All data is presented with graphs and charts.</string>
+    <string name="info_statistics_content">Detailed car statistics — seven tabs:\n\n• General: expense distribution by category, spending trend, cost per km, average km per day and month, the most expensive month\n• Ownership: spending as a share of the car price, market value, accumulated repair costs, cost per 1000 km by year\n• Comparison: spending by period and season\n• Fuel: average consumption, volumes and costs by fuel type, charts\n• Repairs: amounts and counts, parts vs labor breakdown, distribution by work type\n• Other expenses: structure by category, top 5\n• Consumables: average maintenance cost, expenses by category\n\nThe period (or a specific month) and mileage range apply to every tab except Ownership and Comparison, which use the whole history. Extra blocks can be hidden with the Customize button. All data is presented with graphs and charts.</string>
     
     <!-- Common -->
     <string name="ok">OK</string>
@@ -62,18 +60,18 @@ Oil consumption: the engine oil screen has a \"Top up oil\" button, and on repla
     <!-- What's new -->
     <string name="whats_new_title">What\'s new in %1$s</string>
     <string name="whats_new_confirm">Got it</string>
-    <string name="whats_new_ownership_title">Ownership and comparison</string>
-    <string name="whats_new_ownership_body">statistics has two new tabs. Ownership: what the car costs per day and per month, what share of its price you have already spent, how much value it has lost, how repairs grew year by year and what 1000 km costs. Comparison: years and months side by side with the change in percent, plus seasonality of costs. To see shares and depreciation, set the purchase price in the car details.</string>
-    <string name="whats_new_market_title">Market value</string>
-    <string name="whats_new_market_body">in the car details you can note at any time what such cars cost on the market and what you would sell yours for. The whole history is kept and shown on a chart in statistics.</string>
-    <string name="whats_new_customize_title">Statistics your way</string>
-    <string name="whats_new_customize_body">the Customize button on the statistics screen hides blocks you don\'t need — separately for each car. Tabs now switch with a swipe, and Repairs lists the most expensive parts.</string>
-    <string name="whats_new_reminders_title">Deadline reminders</string>
-    <string name="whats_new_reminders_body">the app reminds you in advance when insurance and other documents expire, when day-based consumables are due and on the last day of a fine discount. You can turn this off in Settings.</string>
-    <string name="whats_new_restore_title">Safe restore</string>
-    <string name="whats_new_restore_body">a backup file is checked before your data is replaced: a photo picked by mistake can no longer wipe your records, and a backup from a newer version no longer breaks the app. The last restore can be undone.</string>
+    <string name="whats_new_wheels_title">Wheels</string>
+    <string name="whats_new_wheels_body">a new section in Consumables: summer and winter sets, a spare, tires and rims tracked separately. Mileage grows only for the set that is on the car. Your current tires have already been moved there — choose their season. In Settings you can turn on seasonal change reminders and tread depth records.</string>
+    <string name="whats_new_additives_title">Additives and AdBlue</string>
+    <string name="whats_new_additives_body">an additive is now noted right in the oil card and in a refueling, and AdBlue in a diesel refueling.</string>
+    <string name="whats_new_categories_title">Consumable categories</string>
+    <string name="whats_new_categories_body">each car has its own set, and items that don\'t suit its fuel are not offered. New ones include low and high beam bulbs, the accessory belt and LPG/CNG filters, and the two gearbox oil categories are now one. Records in removed categories are kept: the card tells you where to log them now.</string>
+    <string name="whats_new_intervals_title">Replacement intervals</string>
+    <string name="whats_new_intervals_body">the mileage interval and the time interval are switched on separately, so you can drop the one you don\'t need.</string>
+    <string name="whats_new_photos_title">Several photos at once</string>
+    <string name="whats_new_photos_body">you can pick many files in one go for a car, part, service, accident or fine.</string>
     <string name="whats_new_fixes_title">Fixes</string>
-    <string name="whats_new_fixes_body">a consumable replacement can be entered retroactively with its date and mileage; fixing a mileage typo in a record now lowers the car\'s mileage too; charts show every week of a month, and a year is split into January–April, May–August and September–December.</string>
+    <string name="whats_new_fixes_body">a second full tank no longer widens the fuel consumption margin; a date can be picked by tapping the field itself; a form scrolls to the field you missed; the chosen currency is shown everywhere; leaving a form with unsaved changes asks first.</string>
 
     <!-- Data check -->
     <string name="settings_data_section">Data</string>
@@ -90,23 +88,27 @@ Oil consumption: the engine oil screen has a \"Top up oil\" button, and on repla
     <string name="data_check_restore_ignored">Restore all hidden</string>
     <string name="data_check_unlinked_part_title">Part is not linked to an event</string>
     <string name="data_check_unlinked_part_explanation">Its price is counted twice right now: as a standalone part and inside the event cost.</string>
-    <string name="data_check_candidate_breakdown">Maintenance · parts %1$.2f ₽</string>
-    <string name="data_check_candidate_accident">Accident · repair %1$.2f ₽</string>
+    <string name="data_check_candidate_breakdown">Maintenance · parts %1$s</string>
+    <string name="data_check_candidate_accident">Accident · repair %1$s</string>
     <string name="data_check_link_part">Link</string>
     <string name="data_check_accident_cost_title">Accident has no repair cost</string>
-    <string name="data_check_accident_cost_body">Linked parts total %1$.2f ₽, but the repair cost is empty.</string>
+    <string name="data_check_accident_cost_body">Linked parts total %1$s, but the repair cost is empty.</string>
     <string name="data_check_service_cost_label">Labor cost</string>
     <string name="data_check_service_cost_hint">Leave empty if there was no labor</string>
-    <string name="data_check_apply_repair_cost">Set %1$.2f ₽</string>
+    <string name="data_check_apply_repair_cost">Set %1$s</string>
     <string name="data_check_cost_mismatch_title">Parts cost does not match</string>
-    <string name="data_check_cost_mismatch_body">"%1$s": the record says %2$.2f ₽, linked parts and consumables add up to %3$.2f ₽.</string>
-    <string name="data_check_align_cost">Set to %1$.2f ₽</string>
+    <string name="data_check_cost_mismatch_body">\"%1$s\": the record says %2$s, linked parts and consumables add up to %3$s.</string>
+    <string name="data_check_align_cost">Set to %1$s</string>
     <string name="data_check_purchase_title">Purchase details are missing</string>
     <string name="data_check_purchase_body">Without the purchase date and mileage the average km per day is counted from the record creation date and may be inaccurate.</string>
     <string name="data_check_duplicate_title">Several active consumables</string>
-    <string name="data_check_duplicate_body">Category "%1$s" has %2$d active records. The status is calculated from one of them.</string>
+    <string name="data_check_duplicate_body">Category \"%1$s\" has %2$d active records. The status is calculated from one of them.</string>
     <string name="data_check_keep_newest">Keep the latest active</string>
     <string name="cancel">Cancel</string>
+    <string name="exit_unsaved_title">Leave without saving?</string>
+    <string name="exit_unsaved_text">Your changes will be lost.</string>
+    <string name="exit_unsaved_stay">Stay</string>
+    <string name="exit_unsaved_leave">Leave</string>
     <string name="save">Save</string>
     <string name="delete">Delete</string>
     <string name="edit">Edit</string>
@@ -121,7 +123,7 @@ Oil consumption: the engine oil screen has a \"Top up oil\" button, and on repla
     <string name="installed">Installed:</string>
     <string name="mileage">Mileage:</string>
     <string name="broken_on">Broken:</string>
-    <string name="part_mileage_driven">Part driven: %1$d km</string>
+    <string name="part_mileage_driven">Part driven: %1$,d km</string>
     <string name="service">Service:</string>
     <string name="photos">Photos:</string>
     <string name="photo_part">Part Photo</string>
@@ -161,7 +163,7 @@ Oil consumption: the engine oil screen has a \"Top up oil\" button, and on repla
     <string name="car_mileage">Mileage (km)</string>
     <string name="car_current_mileage">Current Mileage (km) *</string>
     <string name="car_purchase_mileage">Purchase Mileage</string>
-    <string name="car_purchase_date">Purchase Date</string>
+    <string name="car_purchase_date">Purchase Date *</string>
     <string name="car_notes">Notes</string>
     <string name="car_photo">Car Photo</string>
     
@@ -257,8 +259,8 @@ Oil consumption: the engine oil screen has a \"Top up oil\" button, and on repla
     <string name="select_fuel_type">Select type: %1$s or %2$s</string>
     <string name="auto_calculated_total">Total cost calculated automatically</string>
     <string name="total_cost_rub">Total Cost (₽)</string>
-    <string name="fill_if_no_price_per_liter">Fill if price per liter not specified</string>
-    <string name="disabled_using_price_per_liter">Disabled - using price per liter</string>
+    <string name="fill_if_no_price_per_liter">Fill in if the price above is not set</string>
+    <string name="disabled_using_price_per_liter">Disabled — calculated from the price above</string>
     <string name="optional">Optional</string>
     <string name="notes">Notes</string>
     
@@ -297,9 +299,8 @@ Oil consumption: the engine oil screen has a \"Top up oil\" button, and on repla
     <string name="to_consumable_article">Part number</string>
     <string name="to_consumable_cost">Cost *</string>
     <string name="to_consumable_volume">Volume (L) *</string>
-    <string name="to_consumable_interval_mileage">Replacement interval (km)</string>
-    <string name="to_consumable_interval_days">Replacement interval (days)</string>
-    <string name="to_consumable_interval_hint">One interval is enough — by mileage or by time.</string>
+    <string name="interval_empty_hint">Enter a number or turn the interval off</string>
+    <string name="to_consumable_interval_hint">Turn off what you do not need to track. With both off there will be no replacement reminders.</string>
     <string name="to_consumable_notes">Notes</string>
     <string name="general_service_cost">Total labor cost</string>
     <string name="specific_works_list">List of works</string>
@@ -315,18 +316,35 @@ Oil consumption: the engine oil screen has a \"Top up oil\" button, and on repla
     <string name="event_part_show_in_list">Show in the Parts section</string>
     <string name="event_part_hidden_hint">The item stays in this event and in its cost, but will not appear in the parts list.</string>
     <!-- Fuel consumption restart (missed refueling) -->
-    <string name="fuel_reset_action">Restart calculation</string>
-    <string name="fuel_reset_dialog_title">Restart consumption calculation?</string>
-    <string name="fuel_reset_dialog_message">If a refueling was missed, the average consumption is wrong and will not fix itself.
-
-The next refueling you add becomes the new starting point — average consumption will be counted from it. Records, liters and costs stay in the statistics.</string>
-    <string name="fuel_reset_dialog_confirm">Restart</string>
+    <string name="fuel_reset_action">Count consumption from</string>
     <string name="fuel_reset_pending">The next refueling you add becomes the starting point</string>
     <string name="fuel_reset_pending_cancel">Cancel</string>
     <string name="fuel_reset_active">Consumption counted since %1$s</string>
     <string name="fuel_reset_undo">Use full history</string>
     <string name="fuel_reset_need_more">Add one more refueling after the starting point</string>
     <string name="fuel_need_two_refuelings">Add at least 2 refuelings</string>
+    <string name="fuel_start_title">Count consumption from</string>
+    <string name="fuel_start_all">Full history</string>
+    <string name="fuel_start_date">A chosen date…</string>
+    <string name="fuel_start_next">The next refueling — one was missed</string>
+    <string name="fuel_start_hint">Liters, costs and charts keep the full history: this only affects average consumption.</string>
+    <string name="fuel_consumption_value_error">%1$s ± %2$s %3$s/100 km</string>
+    <string name="fuel_consumption_too_uncertain">Not enough data yet: error ±%1$s %2$s/100 km. More refuelings will make it accurate</string>
+    <string name="fuel_full_tank_need_two">Accurate consumption needs two refuelings marked as full (for EVs, charged to the usual level)</string>
+    <string name="fuel_full_tanks_too_close">There are still few kilometers between the full fill-ups, so consumption is calculated over the whole history, which is more accurate for now. It will switch to full-tank mode as you drive more.</string>
+    <string name="fuel_consumption_partial_hint">Without full-tank marks only liters are exact: the tank level at the ends may differ, hence the error</string>
+    <string name="fuel_error_unknown">Add the tank (cylinder, battery) capacity to the car card to see how accurate the consumption is</string>
+    <string name="refueling_full_charge_hint">Mark it when you charge to the same level every time, e.g. always to 80% or 100%.</string>
+    <string name="refueling_full_tank">Filled to full</string>
+    <string name="refueling_full_tank_gas">Cylinder filled to full</string>
+    <string name="refueling_full_tank_electric">Charged to the usual level</string>
+    <string name="refueling_full_tank_hint">Fill the same way every time — to the first nozzle click-off or to the neck, whichever you are used to. Clicked off early and the tank is not full — top up or leave it unmarked.</string>
+    <string name="refueling_liters_over_tank">More than the tank volume (%1$s) — please check</string>
+    <string name="refueling_full_badge">Full</string>
+    <string name="refueling_segment_consumption">Since last full: %1$s %2$s/100 km over %3$s km</string>
+    <string name="refueling_segment_outlier">Far from the average: a missed refueling or a tank not filled to full?</string>
+    <string name="stats_full_tank_option">Use full tank</string>
+    <string name="stats_full_tank_option_hint">Consumption is counted from one full-tank refueling to the next — accurately, even with small top-ups in between. Turn it off if you never fill to full: consumption will be shown with an error margin.</string>
     
     <!-- Error Messages -->
     <string name="error_loading">Loading error</string>
@@ -342,8 +360,8 @@ The next refueling you add becomes the new starting point — average consumptio
     <string name="new_mileage_dialog_title">New Mileage</string>
     <string name="new_mileage_label">Mileage (km)</string>
     <string name="lower_mileage_dialog_title">Mileage is below the current one</string>
-    <string name="lower_mileage_dialog_message">You entered %1$d km, which is less than the current mileage (%2$d km).\n\nDecrease the mileage anyway?</string>
-    <string name="lower_mileage_dialog_message_records">You entered %1$d km, which is less than the current mileage (%2$d km).\n\nRecords contain mileage up to %3$d km. For the new value to stick, records with a higher mileage will be lowered to %1$d km. Records affected: %4$d.\n\nDecrease the mileage anyway?</string>
+    <string name="lower_mileage_dialog_message">You entered %1$,d km, which is less than the current mileage (%2$,d km).\n\nDecrease the mileage anyway?</string>
+    <string name="lower_mileage_dialog_message_records">You entered %1$,d km, which is less than the current mileage (%2$,d km).\n\nRecords contain mileage up to %3$,d km. For the new value to stick, records with a higher mileage will be lowered to %1$,d km. Records affected: %4$d.\n\nDecrease the mileage anyway?</string>
     <string name="lower_mileage_confirm">Decrease</string>
     <string name="km">km</string>
     <string name="liters">L</string>
@@ -361,7 +379,7 @@ The next refueling you add becomes the new starting point — average consumptio
     <string name="drive_type">Drive Type</string>
     <string name="fuel_type">Fuel Type</string>
     <string name="delete_car">Delete Car</string>
-    <string name="delete_car_confirmation">Are you sure you want to delete %1$s?</string>
+    <string name="delete_car_confirmation">Delete %1$s? All its records, photos and documents will be permanently deleted with it.</string>
     <string name="edit_car">Edit Car</string>
     
     <!-- Parts -->
@@ -382,10 +400,15 @@ The next refueling you add becomes the new starting point — average consumptio
     <string name="service_cost_consumable">Service cost (₽)</string>
     <string name="volume_liters">Volume (L)</string>
     <string name="mileage_interval_km">Mileage interval (km)</string>
+    <string name="replacement_intervals_title">Replacement intervals</string>
+    <string name="breakdown_mileage_below_install">Below installation mileage (%1$,d km)</string>
     <string name="days_interval_label">Days interval</string>
     <string name="consumable_details">Consumable Details</string>
     <string name="delete_consumable_title">Delete consumable?</string>
     <string name="delete_consumable_message">This action cannot be undone.</string>
+    <string name="delete_consumable_event_note">This consumable is part of a service record: its cost will be subtracted there too.</string>
+    <string name="delete_event_parts">Also delete this record\'s parts: %1$d for %2$s</string>
+    <string name="delete_event_parts_note">If kept, the parts stay in “Parts” and count as separate purchases in expenses.</string>
     <string name="consumables_removed_with_event">Consumables deleted along with it: %1$d.</string>
     <string name="restore_predecessors_intro">These categories will be left empty, though they have a previous installation:</string>
     <string name="restore_predecessor_item">• %1$s — installed at %2$s km, %3$s</string>
@@ -495,18 +518,20 @@ The next refueling you add becomes the new starting point — average consumptio
     
     <!-- Breakdowns -->
     <string name="breakdowns">Service, Repairs, Tuning</string>
-    <string name="breakdown_screen_title">Breakdown</string>
-    <string name="add_breakdown">Add Object</string>
-    <string name="edit_breakdown">Edit Breakdown</string>
+    <string name="breakdown_screen_title">Record</string>
+    <string name="event_detail_date">Date</string>
+    <string name="event_detail_mileage">Mileage</string>
+    <string name="add_breakdown">Add Record</string>
+    <string name="edit_breakdown">Edit Record</string>
     <string name="delete_breakdown">Delete Breakdown</string>
-    <string name="delete_breakdown_dialog_title">Delete breakdown?</string>
+    <string name="delete_breakdown_dialog_title">Delete record?</string>
     <string name="delete_breakdown_dialog_message">Are you sure you want to delete %1$s?</string>
     <string name="breakdown_title">Breakdown Title *</string>
     <string name="breakdown_description">Description *</string>
     <string name="breakdown_date">Breakdown Date *</string>
     <string name="breakdown_mileage">Breakdown Mileage (km) *</string>
     <string name="broken_part">Broken Part</string>
-    <string name="parts_cost">Parts Cost (₽) *</string>
+    <string name="parts_cost">Parts Cost (₽)</string>
     <string name="service_cost">Service Cost (₽)</string>
     <string name="part_name_breakdown_label">Part Name</string>
     <string name="part_price_breakdown_label">Price (₽)</string>
@@ -534,7 +559,7 @@ The next refueling you add becomes the new starting point — average consumptio
     <string name="linked_consumables">Consumables for service</string>
     <string name="consumable_name">Consumable name *</string>
     <string name="consumable_price">Price (₽) *</string>
-    <string name="calculated_parts_cost">Calculated parts cost</string>
+    <string name="calculated_parts_cost">Consumables cost</string>
     
     <!-- Refuelings -->
     <string name="refuelings">Refuelings</string>
@@ -629,6 +654,7 @@ The next refueling you add becomes the new starting point — average consumptio
     <string name="backup_error_not_connected">Yandex.Disk is not connected — connect it in settings</string>
     <string name="backup_error_unauthorized">Yandex.Disk access has expired — reconnect it in settings</string>
     <string name="backup_error_quota">Yandex.Disk is out of free space</string>
+    <string name="backup_error_device_full">Not enough free space on the phone</string>
     <string name="backup_error_not_found">Backup not found on Yandex.Disk</string>
     <string name="backup_error_unknown">Could not create a backup</string>
 
@@ -690,6 +716,7 @@ The next refueling you add becomes the new starting point — average consumptio
     <string name="attachment_photo">Photo</string>
     <string name="attachment_main_photo">Main photo</string>
     <string name="attachment_open_failed">Could not open the document</string>
+    <string name="attachments_save_failed">Files that could not be saved: %1$d</string>
     <string name="attachment_save_failed">Could not save the document</string>
     <string name="attachments_empty">No files added</string>
     <string name="attachments_count">Files: %1$d</string>
@@ -705,7 +732,7 @@ The next refueling you add becomes the new starting point — average consumptio
     <string name="event_cost_consumables">Consumables</string>
     <string name="event_cost_repair_parts">Parts (repair)</string>
     <string name="event_cost_modification_parts">Modification</string>
-    <string name="event_cost_works">Labour</string>
+    <string name="event_cost_works">Labor</string>
 
 
     <!-- Скрытые запчасти: фильтр и переключатель в карточке -->
@@ -725,9 +752,9 @@ The next refueling you add becomes the new starting point — average consumptio
     <string name="add_fine">New fine</string>
     <string name="edit_fine">Edit fine</string>
     <string name="fine_date">Ticket date</string>
-    <string name="fine_amount">Fine amount</string>
+    <string name="fine_amount">Fine amount *</string>
     <string name="fine_violation_type">Violation type</string>
-    <string name="fine_violation_custom">Custom wording</string>
+    <string name="fine_violation_custom">Custom wording *</string>
     <string name="fine_location">Location (optional)</string>
     <string name="fine_decision_number">Ticket number (optional)</string>
     <string name="fine_decision_number_hint">The number from the ticket — used to find it when paying</string>
@@ -763,7 +790,7 @@ The next refueling you add becomes the new starting point — average consumptio
     <string name="add_toll_payment">Toll road payment</string>
     <string name="edit_toll_payment">Edit payment</string>
     <string name="toll_payment_date">Payment date</string>
-    <string name="toll_payment_amount">Amount</string>
+    <string name="toll_payment_amount">Amount *</string>
     <string name="toll_road_name">Toll road (optional)</string>
     <string name="toll_road_unnamed">Toll road</string>
     <string name="delete_toll_payment_title">Delete payment?</string>
@@ -775,13 +802,13 @@ The next refueling you add becomes the new starting point — average consumptio
     <string name="delete_event_part_message">The part “%1$s” will be removed from the event and its cost will no longer count.</string>
     <string name="delete_event_consumable_title">Remove consumable?</string>
     <string name="delete_event_consumable_message">The item “%1$s” will be removed from the event along with its cost.</string>
-    <string name="delete_work_item_title">Remove labour item?</string>
-    <string name="delete_work_item_message">The item “%1$s” will be removed and the labour cost recalculated.</string>
+    <string name="delete_work_item_title">Remove labor item?</string>
+    <string name="delete_work_item_message">The item “%1$s” will be removed and the labor cost recalculated.</string>
     <string name="delete_accident_document_title">Detach document?</string>
     <string name="delete_accident_document_message">The report file will be detached from the accident record.</string>
     <string name="form_has_errors">Fill in the fields marked in red — they are higher up the form</string>
     <string name="data_check_stale_active_title">Consumable life is counted from the wrong replacement</string>
-    <string name="data_check_stale_active_body">In the “%1$s” category the active entry is the one installed at %2$d km, although a newer one exists — at %3$d km. Until this is fixed, the replacement interval is counted from the older entry and the tile turns red too early.</string>
+    <string name="data_check_stale_active_body">In the “%1$s” category the active entry is the one installed at %2$,d km, although a newer one exists — at %3$,d km. Until this is fixed, the replacement interval is counted from the older entry and the tile turns red too early.</string>
     <string name="data_check_stale_active_fix">Make the newest one active</string>
     <string name="accident_compensation_title">Compensation to the injured party</string>
     <string name="accident_compensation_hint">If you covered the damage yourself — settled on the spot, paid on top of the insurance, or had no policy. Optional.</string>
@@ -801,12 +828,13 @@ The next refueling you add becomes the new starting point — average consumptio
     <string name="fuel_range_tank">Range per tank</string>
     <string name="fuel_range_gas_tank">Range per gas cylinder</string>
     <string name="fuel_range_battery">Range per charge</string>
-    <string name="fuel_range_value">%1$s km</string>
+    <string name="fuel_range_value">%1$s\u00A0km</string>
     <string name="fuel_range_need_tank">Set the tank capacity in the car card</string>
     <string name="fuel_range_need_gas_tank">Set the gas cylinder capacity in the car card</string>
     <string name="fuel_range_need_battery">Set the battery capacity in the car card</string>
     <string name="car_tank_volume_label">Tank capacity (L)</string>
     <string name="car_battery_capacity_label">Battery capacity (kWh)</string>
+    <string name="car_battery_capacity_hint">Needed to calculate the range per charge</string>
     <string name="car_tank_volume_hint">Needed to calculate the range per tank</string>
     <string name="car_gas_tank_volume_cng_label">Cylinder capacity (m³)</string>
     <string name="car_gas_tank_volume_lpg_label">Usable cylinder volume (L)</string>
@@ -823,7 +851,7 @@ The next refueling you add becomes the new starting point — average consumptio
     <string name="oil_topped_up_total">Topped up</string>
     <string name="oil_current_interval_note">This oil is still in use: when you replace it, we will ask how much the level dropped — otherwise consumption without top-ups is invisible</string>
     <string name="oil_overall_need_replacement">Appears after the first oil change with the level specified</string>
-    <string name="oil_per_1000_value">%1$s %2$s/1000 km</string>
+    <string name="oil_per_1000_value">%1$s\u00A0%2$s/1000\u00A0km</string>
     <string name="oil_volume_value">%1$s %2$s</string>
     <string name="oil_unit_l">L</string>
     <string name="oil_unit_ml">mL</string>
@@ -914,7 +942,7 @@ The next refueling you add becomes the new starting point — average consumptio
     <string name="report_car_mileage">Current mileage</string>
     <string name="report_car_purchase_date">Purchase date</string>
     <string name="report_car_purchase_mileage">Mileage at purchase</string>
-    <string name="report_km_value">%1$s km</string>
+    <string name="report_km_value">%1$s\u00A0km</string>
     <string name="report_days">%1$d days</string>
     <string name="report_total_spent">Total spent</string>
     <string name="report_cost_per_km">Cost per km</string>
@@ -933,7 +961,7 @@ The next refueling you add becomes the new starting point — average consumptio
     <string name="report_fuel_since">Average consumption is counted from %1$s, the reset point</string>
     <string name="report_fuel_consumption">Average consumption</string>
     <string name="report_per_100_km">%1$s %2$s/100 km</string>
-    <string name="report_per_1000_km">%1$s %2$s/1000 km</string>
+    <string name="report_per_1000_km">%1$s\u00A0%2$s/1000\u00A0km</string>
     <string name="report_fuel_range">Range per tank</string>
     <string name="report_fuel_volume">Volume</string>
     <string name="report_fuel_cost">Cost</string>
@@ -995,6 +1023,7 @@ The next refueling you add becomes the new starting point — average consumptio
     <string name="report_part_broken">Broken after %1$s</string>
     <string name="report_part_accident">After accident</string>
     <string name="report_document_active">Active</string>
+    <string name="report_document_expired">Expired</string>
     <string name="report_document_archived">Archived</string>
     <string name="report_fines">Fines</string>
     <string name="report_tolls">Toll roads</string>
@@ -1052,7 +1081,7 @@ The next refueling you add becomes the new starting point — average consumptio
     <string name="ladoga_read_error">Could not read the car history. Open Car Log and try connecting again.</string>
     <string name="ladoga_untrusted_caller">This Ladoga build is signed with a key Car Log does not trust (for example, not a release build). Install a release build of Ladoga or load a Car Log backup in it.</string>
     <string name="ladoga_unknown_year">year unknown</string>
-    <string name="ladoga_car_identity">Car #%1$d · %2$d km</string>
+    <string name="ladoga_car_identity">Car #%1$d · %2$,d km</string>
     <string name="settings_ladoga_section">Ladoga</string>
     <string name="settings_ladoga_subtitle">The diagnostics app reads the history of these cars. After revoking, Ladoga keeps the copy it has already read but gets no new data.</string>
     <string name="settings_ladoga_none">No car has been shared</string>
@@ -1069,11 +1098,12 @@ The next refueling you add becomes the new starting point — average consumptio
     <string name="cloud_connected">Yandex Disk connected</string>
     <string name="cloud_last_backup">Last backup: %1$s</string>
     <string name="cloud_no_backups_yet">No backups yet</string>
-    <string name="cloud_waiting_network">⏳ Waiting for the internet to back up…</string>
+    <string name="cloud_waiting_network">⏳ New changes are waiting to be backed up</string>
+    <string name="error_consumable_installed_after_replaced">The installation cannot be later than the replacement of this consumable. Check the date and mileage</string>
     <string name="cloud_auto_backup">Automatic backup</string>
     <string name="cloud_auto_backup_subtitle">5 minutes after data changes</string>
     <string name="cloud_auto_delete">Delete old backups automatically</string>
-    <string name="cloud_auto_delete_subtitle">Keep the 3 latest backups</string>
+    <string name="cloud_auto_delete_subtitle">Keep this phone\'s 3 latest backups</string>
     <string name="cloud_create_backup">Back up now</string>
     <string name="cloud_restore">Restore</string>
     <string name="cloud_disconnect">Disconnect Yandex Disk</string>
@@ -1082,6 +1112,7 @@ The next refueling you add becomes the new starting point — average consumptio
     <string name="cloud_auto_backup_enabled">Automatic backup turned on</string>
     <string name="cloud_enable">Turn on</string>
     <string name="cloud_not_now">Not now</string>
+    <string name="cloud_no_browser">No browser found to sign in to Yandex</string>
     <string name="cloud_disconnect_question">Disconnect Yandex Disk?</string>
     <string name="cloud_disconnect_explain">Automatic backup will be turned off. Existing backups on Yandex Disk will be kept.</string>
     <string name="cloud_disconnected">Yandex Disk disconnected</string>
@@ -1089,6 +1120,7 @@ The next refueling you add becomes the new starting point — average consumptio
     <string name="restore_title">Restore data</string>
     <string name="restore_load_error">Loading failed</string>
     <string name="restore_unknown_error">Unknown error</string>
+    <string name="restore_retry">Retry</string>
     <string name="restore_no_backups">No backups</string>
     <string name="restore_no_backups_hint">Create your first backup in settings</string>
     <string name="restore_pick">Choose a backup to restore:</string>
@@ -1096,7 +1128,10 @@ The next refueling you add becomes the new starting point — average consumptio
     <string name="restore_confirm_warning">Warning! Your current data will be replaced with data from the backup:</string>
     <string name="restore_restart_note">The app will restart after restoring.</string>
     <string name="restore_rollback_note">Your current data will be set aside: you can undo the restore on the backup screen.</string>
-    <string name="restore_done_restarting">Data restored! Restarting…</string>
+    <string name="restore_notice_title">Data restore</string>
+    <string name="restore_done_restarting">Data restored!</string>
+    <string name="restore_progress_title">Restoring data…</string>
+    <string name="restore_progress_text">Please keep the app open: it will restart by itself when finished.</string>
     <string name="restore_failed">Restore failed: %1$s</string>
     <string name="file_size_bytes">%1$d B</string>
     <string name="file_size_kb">%1$d KB</string>
@@ -1104,13 +1139,24 @@ The next refueling you add becomes the new starting point — average consumptio
     <string name="backup_screen_title">Backups</string>
     <string name="export_success">Data exported</string>
     <string name="export_failed">Export failed: %1$s</string>
-    <string name="import_success">Data imported! Restarting…</string>
-    <string name="import_success_photos">Data imported! Photos restored: %1$d. Restarting…</string>
+    <string name="restore_media_missing">Data restored, but some photos and PDFs are missing: %1$d.</string>
+    <string name="restore_resumed">The restore was interrupted and has now been completed</string>
+    <string name="restore_resumed_missing">The restore was interrupted and has now been completed. Missing photos and PDFs: %1$d</string>
+    <string name="restore_resumed_damaged">The restore was interrupted and has now been completed. Some photos and PDFs were lost: the archive is damaged</string>
+    <string name="restore_archive_damaged">The archive is damaged: data restored, but some photos and PDFs are lost.</string>
+    <string name="import_success">Data imported!</string>
+    <string name="import_confirm_text">Your current data will be replaced with the data from the selected file.</string>
+    <string name="import_confirm_button">Replace</string>
+    <string name="import_success_photos">Data imported! Photos restored: %1$d.</string>
     <string name="import_failed">Import failed: %1$s</string>
     <string name="generic_error">Error: %1$s</string>
     <string name="restore_reject_not_db">This is not a Car Log backup: the file contains no database. Your current data is unchanged.</string>
     <string name="restore_reject_not_carlog">The database in the file is not from Car Log. Your current data is unchanged.</string>
     <string name="restore_reject_corrupt">The backup file is damaged. Your current data is unchanged.</string>
+    <string name="restore_reject_archive_damaged">The archive is damaged: some photos and PDFs cannot be read. Your current data is unchanged.</string>
+    <string name="restore_salvage_title">The archive is damaged</string>
+    <string name="restore_salvage_text">The records in the archive are intact, but some photos and PDFs cannot be read. Your current data has not been changed yet. If you have another backup, use that one instead.\n\nRestore what is left?</string>
+    <string name="restore_salvage_confirm">Restore</string>
     <string name="restore_reject_too_old">The backup is too old (database version %1$d) and cannot be restored without losing data. Your current data is unchanged.</string>
     <string name="restore_reject_too_new">The backup was made by a newer version of Car Log (database version %1$d). Update the app and try again. Your current data is unchanged.</string>
     <string name="rollback_title">Undo restore</string>
@@ -1118,7 +1164,7 @@ The next refueling you add becomes the new starting point — average consumptio
     <string name="rollback_confirm_title">Undo restore?</string>
     <string name="rollback_confirm_text">Your data will return to its state before the restore on %1$s. Everything changed since then will be lost. The app will restart.</string>
     <string name="rollback_confirm_button">Undo</string>
-    <string name="rollback_done">Data returned. Restarting…</string>
+    <string name="rollback_done">Data returned.</string>
     <string name="rollback_failed">Could not undo the restore: %1$s</string>
     <string name="car_purchase_mileage_required">Mileage at purchase (km) *</string>
     <string name="car_purchase_price">Purchase price</string>
@@ -1145,7 +1191,6 @@ The next refueling you add becomes the new starting point — average consumptio
     <string name="car_additional_info">Additional information</string>
     <string name="car_has_gas_equipment">LPG / CNG equipment installed</string>
     <string name="car_main_photo_hint">Tap a photo to make it the main one</string>
-    <string name="consumable_action_failed">Could not save: %1$s</string>
     <string name="replace_different_title">Replace with a different item</string>
     <string name="replacement_date_label">Replacement date</string>
     <string name="replacement_mileage_label">Replacement mileage (km)</string>
@@ -1167,6 +1212,10 @@ The next refueling you add becomes the new starting point — average consumptio
     <string name="reminder_document_soon">%1$s: expires in %2$s</string>
     <string name="reminder_document_today">%1$s: expires today</string>
     <string name="reminder_document_expired">%1$s: expired</string>
+    <string name="reminder_tax_soon">%1$s: next accrual in %2$s</string>
+    <string name="reminder_tax_today">%1$s: accrued today</string>
+    <string name="reminder_tax_accrued">%1$s: accrued, time to pay</string>
+    <string name="error_open_link">Couldn\'t open the link</string>
     <string name="reminder_consumable_soon">%1$s: replacement due in %2$s</string>
     <string name="reminder_consumable_due">%1$s: replacement is due</string>
     <string name="reminder_fine_soon">Fine “%1$s”: discount valid for %2$s more</string>
@@ -1183,7 +1232,7 @@ The next refueling you add becomes the new starting point — average consumptio
     <string name="stats_per_km_suffix">/km</string>
     <string name="stats_avg_daily_not_for_mileage">Average daily mileage is not calculated for a mileage range</string>
     <string name="stats_avg_mileage">Average mileage</string>
-    <string name="stats_no_purchase_date">No purchase date (set it in the car details).</string>
+    <string name="stats_no_purchase_date">No purchase date or mileage (set it in the car details).</string>
     <string name="stats_avg_km_per_day">Average mileage per day</string>
     <string name="stats_avg_km_per_month">Average mileage per month</string>
     <string name="stats_most_expensive_month">Most expensive month</string>
@@ -1195,6 +1244,14 @@ The next refueling you add becomes the new starting point — average consumptio
     <string name="stats_customize">Customize</string>
     <string name="stats_customize_title">What to show</string>
     <string name="stats_customize_hint">For this car only. General and Fuel are always shown; a tab with no blocks is hidden.</string>
+    <string name="stats_customize_all_blocks">All blocks</string>
+    <string name="stats_customize_some_blocks">Blocks shown: %1$d of %2$d</string>
+    <string name="stats_customize_tab_hidden">Tab hidden</string>
+    <string name="stats_customize_full_tank_on">By full tank</string>
+    <string name="stats_customize_full_tank_off">Full tank not used</string>
+    <string name="stats_customize_upkeep_all">All categories included</string>
+    <string name="stats_customize_expanded">Expanded</string>
+    <string name="stats_customize_collapsed">Collapsed</string>
     <string name="stats_block_repairs_overview">Repair totals and breakdown</string>
     <string name="stats_block_expenses_overview">Other expenses by category</string>
     <string name="stats_block_consumables_overview">Consumables and oil consumption</string>
@@ -1259,14 +1316,14 @@ The next refueling you add becomes the new starting point — average consumptio
     <string name="stats_help_cost_trend" formatted="false">How much was spent in each part of the period: a day, week or month, depending on the period.\n\n- **Peaks** are one-off big expenses.\n- **A flat line** is regular spending.</string>
     <string name="stats_help_general_metrics" formatted="false">Totals for the selected period.\n\n- **Cost per km** is running costs divided by the distance driven in the period. Accidents, fines and toll roads are not included.\n- **Average mileage** is counted from the purchase date.\n- **Most expensive month** is the month with the highest spending.</string>
     <string name="stats_help_fuel_overview" formatted="false">Total spent on all kinds of fuel in the selected period.</string>
-    <string name="stats_help_fuel_type" formatted="false">Statistics for one type of fuel.\n\n- **Average consumption** is how much fuel the car uses per 100 km, based on refuelings between mileage marks.\n- **Total amount** and **cost** are for the selected period.\n- **The chart** shows the refueled volume by part of the period.</string>
+    <string name="stats_help_fuel_type" formatted="false">Statistics for one type of fuel.\n\n- **Average consumption** is how much fuel the car uses per 100 km. It uses the whole history (from the chosen start), not the period. With full-tank tracking it runs from one full-tank refueling to the next; «±» is the error margin.\n- **Total amount** and **cost** are for the selected period.\n- **The chart** shows the refueled volume by part of the period.</string>
     <string name="stats_help_fuel_costs" formatted="false">How much was spent on fuel in each part of the period.\n\nHelps notice when you drove more or fuel got pricier.</string>
     <string name="stats_help_repairs_by_period" formatted="false">Spending on repairs, maintenance and accidents by part of the selected period.</string>
     <string name="stats_help_parts_and_labor" formatted="false">How repair money is split.\n\n- **Parts** are the components themselves.\n- **Labor** is what the shop charged for work.\n\nIf labor takes a large share, compare prices with other shops.</string>
     <string name="stats_help_repairs_metrics" formatted="false">Repair totals for the period.\n\n- **Total** of all repairs.\n- **Number** of visits.\n- **Average cost** of one repair.</string>
     <string name="stats_help_top_parts" formatted="false">Parts that cost the most.\n\n- Identical names are **added up**.\n- You can see **how many times** a part was replaced and **when** last.\n\nFrequent replacements of one part are a reason to look for the cause.</string>
     <string name="stats_help_expenses_distribution" formatted="false">How other expenses are split by category: car wash, parking, accessories and more.</string>
-    <string name="stats_help_expenses_by_month" formatted="false">Other expenses for each month of the selected period.</string>
+    <string name="stats_help_expenses_by_month" formatted="false">Other expenses for each point of the chart — a day, week or month of the selected period.</string>
     <string name="stats_help_expenses_top" formatted="false">The five categories of other expenses that cost the most.</string>
     <string name="stats_help_expenses_metrics" formatted="false">Total of other expenses in the selected period.</string>
     <string name="stats_help_consumables_by_category" formatted="false">Spending on consumables by category in the selected period: oil, filters, spark plugs and more.</string>
@@ -1284,7 +1341,7 @@ The next refueling you add becomes the new starting point — average consumptio
     <string name="stats_help_seasonality" formatted="false">How much each season costs on average: the total for its three months, averaged over the years.\n\n- **Percentage** shows how much pricier or cheaper the season is than average.\n- **Largest** is the season\'s main expense.\n- Tap a season to see categories.\n\nOnly **completed** months count.</string>
     <string name="stats_top_parts_title">Most expensive parts</string>
     <string name="stats_top_parts_details">Installed: %1$d · last %2$s</string>
-    <string name="stats_km_value">%1$s km</string>
+    <string name="stats_km_value">%1$s\u00A0km</string>
     <string name="stats_repairs_empty">No repair data</string>
     <string name="stats_parts_and_labor">Parts and labor</string>
     <string name="stats_repairs_total">Total repair cost</string>
@@ -1307,16 +1364,17 @@ The next refueling you add becomes the new starting point — average consumptio
     <string name="stats_replacements_count">Replacements: %1$d</string>
     <string name="stats_expenses_empty">No other expenses.\nAdd expenses to see statistics.</string>
     <string name="stats_distribution_by_category">Breakdown by category</string>
-    <string name="stats_costs_by_month">Costs by month</string>
+    <string name="stats_costs_by">Costs %1$s</string>
     <string name="stats_top_categories">Top categories by amount</string>
     <string name="stats_expenses_total">Total expenses</string>
-    <string name="stats_oil_interval_range">%1$d → %2$d km</string>
+    <string name="stats_oil_interval_range">%1$,d → %2$,d km</string>
     <string name="stats_prev_year">Previous year</string>
     <string name="stats_next_year">Next year</string>
     <string name="stats_period_label">Period:</string>
     <string name="stats_mileage_label">Mileage:</string>
     <string name="stats_mileage_all">All mileage</string>
     <string name="stats_mileage_last_10k">Last 10,000 km</string>
+    <string name="stats_mileage_range_value">%1$s – %2$s km</string>
     <string name="stats_mileage_range_menu">Range…</string>
     <string name="stats_mileage_range_title">Mileage range</string>
     <string name="stats_mileage_from">From (km)</string>
@@ -1341,4 +1399,445 @@ The next refueling you add becomes the new starting point — average consumptio
     <string name="event_form_title">Title *</string>
     <string name="event_form_date">Date *</string>
     <string name="event_form_mileage">Mileage (km) *</string>
+    <string name="attachment_saving">Saving the file…</string>
+    <string name="oil_top_ups_unassigned_title">Top-ups with no oil in the log</string>
+    <string name="oil_top_ups_unassigned_hint">Made before the first logged oil, or after a change with no new oil logged. Not part of consumption, but counted in spending.</string>
+
+    <!-- Экраны, где подписи были зашиты в код -->
+    <string name="value_km">%1$s\u00A0km</string>
+    <string name="value_days">%1$s d</string>
+    <string name="value_liters">%1$s l</string>
+    <string name="detail_location">Location</string>
+    <string name="detail_damage">Damage description</string>
+    <string name="detail_severity">Severity:</string>
+    <string name="detail_payouts">Insurance payouts</string>
+    <string name="payout_osago">OSAGO (third-party)</string>
+    <string name="payout_kasko">KASKO (own damage)</string>
+    <string name="payout_culprit">From the at-fault party</string>
+    <string name="payout_total">Total payouts</string>
+    <string name="repair_cost_title">Repair cost</string>
+    <string name="accident_document_attached">Accident document attached (PDF)</string>
+    <string name="tap_to_open">Tap to open</string>
+    <string name="accidents_empty">No accidents recorded</string>
+    <string name="payouts_form_title">Insurance payouts</string>
+    <string name="payouts_kasko_only">Only a KASKO payout is available (you are at fault)</string>
+    <string name="payout_culprit_form">From the at-fault party</string>
+    <string name="parts_sum">Parts total:</string>
+    <string name="total_label">Total:</string>
+    <string name="accident_document_title">Accident document (PDF)</string>
+    <string name="change_action">Change</string>
+    <string name="document_attached">Document attached</string>
+    <string name="document_not_added_label">No document added</string>
+    <string name="event_info_required">Event information *</string>
+    <string name="warranty_repair_value">under warranty</string>
+    <string name="warranty_repair_label">Warranty repair</string>
+    <string name="breakdown_details">Details</string>
+    <string name="replaced_parts">Replaced parts</string>
+    <string name="events_empty">No records yet</string>
+    <string name="events_empty_type">No records of this type yet</string>
+    <string name="events_empty_hint">Tap + to add the first record</string>
+    <string name="date_colon">Date:</string>
+    <string name="labor_colon">Labor:</string>
+    <string name="sort_action">Sort</string>
+    <string name="history_empty">History is empty</string>
+    <string name="replaced_value">Replaced</string>
+    <string name="replace_urgently">Replace now!</string>
+    <string name="consumable_active">Active</string>
+    <string name="installed_at_service">Installed at a service</string>
+    <string name="volume_label">Volume</string>
+    <string name="used_label">Used</string>
+    <string name="by_mileage">By mileage</string>
+    <string name="by_time">By time</string>
+    <string name="consumables_history_empty">No consumables to show history for</string>
+    <string name="consumables_history_pick">Choose a category to view its history</string>
+    <string name="additional_categories_hint">Choose additional consumable categories:</string>
+    <string name="intervals_title">Replacement intervals and volumes</string>
+    <string name="intervals_hint">Set default intervals for each category:</string>
+    <string name="dipstick_to_min">down to MIN</string>
+    <string name="edit_expense">Edit expense</string>
+    <string name="expense_title_example">For example: car wash</string>
+    <string name="service_info_optional">Service information (optional)</string>
+    <string name="untitled">Untitled</string>
+    <string name="expenses_count">Expenses</string>
+    <string name="expenses_empty">No expenses recorded</string>
+    <string name="tap_plus_to_add">Tap + to add</string>
+    <string name="plate_colon">Plate:</string>
+    <string name="sort_descending">Descending</string>
+    <string name="sort_ascending">Ascending</string>
+    <string name="no_repair_parts">No parts from repairs</string>
+    <string name="no_tuning_parts">No tuning parts</string>
+    <string name="add_charging">Add charging</string>
+    <string name="edit_charging">Edit charging</string>
+    <string name="edit_refueling">Edit refueling</string>
+    <string name="gas_label">Gas</string>
+    <string name="refueling_cost_title">Cost (fill in one of the options) *</string>
+    <string name="charging_station_name">Charging station name</string>
+    <string name="fuel_station_name">Gas station name</string>
+    <string name="chargings_empty">No charging sessions recorded</string>
+    <string name="refuelings_empty">No refuelings recorded</string>
+    <string name="chargings_count">Charging sessions</string>
+    <string name="refuelings_count">Refuelings</string>
+    <string name="settings_language_section">Language</string>
+    <string name="installed_parts_count">Parts installed: %1$d</string>
+    <string name="quantity_value">Quantity: %1$d</string>
+    <string name="article_value">Part number: %1$s</string>
+    <string name="used_km">Used: %1$,d km</string>
+    <string name="remaining_km">Remaining: %1$,d km</string>
+    <string name="remaining_days">Remaining: %1$d d</string>
+    <string name="created_at">Created: %1$s</string>
+    <string name="updated_at">Updated: %1$s</string>
+    <string name="car_photo_label">Photo of %1$s</string>
+    <string name="total_units">Total %1$s</string>
+    <string name="or_separator">" or "</string>
+    <string name="error_enter_number">Enter a valid number</string>
+    <string name="error_mileage_update">Could not update the mileage</string>
+    <string name="error_updating">Could not update</string>
+    <string name="error_replacing">Could not replace</string>
+    <string name="error_stats_loading">Could not load statistics</string>
+    <string name="error_save_failed">The data was not saved. Try again; details are in the diagnostics log</string>
+    <string name="error_accident_not_found">Accident not found</string>
+    <string name="error_breakdown_not_found">Repair not found</string>
+    <string name="error_car_not_found">Car not found</string>
+    <string name="error_part_not_found">Part not found</string>
+    <string name="error_consumable_not_found">Consumable not found</string>
+    <string name="error_mileage_whole">Mileage must be a whole number</string>
+    <string name="error_positive_number">Enter a positive number</string>
+    <string name="error_above_current_mileage">Higher than the current mileage</string>
+    <string name="error_positive_amount">Enter an amount greater than zero</string>
+    <string name="error_positive_whole">Enter a whole number greater than zero</string>
+    <string name="error_market_both">Enter both ends of the market range</string>
+    <string name="error_market_max_below_min">Lower than the minimum</string>
+    <string name="error_date_future">The date is in the future</string>
+    <string name="error_amount_number">Enter the amount as a number</string>
+    <string name="error_pick_service_type">Choose a service type</string>
+    <string name="error_add_part">Add at least one part</string>
+    <string name="error_add_work">Add at least one work item</string>
+    <string name="unlisted_parts_cost">Parts not on the list</string>
+    <string name="unlisted_parts_cost_remove">Remove the cost of parts not on the list</string>
+    <string name="error_enter_name">Enter a name</string>
+    <string name="error_enter_expiry">Enter the expiry date</string>
+    <string name="error_expiry_before_start">The expiry date is before the start date</string>
+    <string name="error_enter_mileage">Enter the mileage</string>
+    <string name="error_pick_category">Choose a category</string>
+    <string name="error_enter_cost">Enter the cost</string>
+    <string name="error_valid_amount">Enter a valid amount</string>
+    <string name="error_enter_violation">Enter the violation</string>
+    <string name="error_cost_number">Enter the cost as a number</string>
+    <string name="error_price_per_liter">Enter the price</string>
+    <string name="error_or_total_cost">or the total cost</string>
+    <string name="error_whole_km">Enter a whole number of km</string>
+    <string name="error_data_check">Could not check the data</string>
+    <string name="error_data_fix">Could not fix it</string>
+    <string name="error_purchase_above_current">The purchase mileage is higher than the current one</string>
+    <string name="error_consumable_duplicate">A “%1$s” consumable has already been added</string>
+    <string name="error_check_values">Check these values: %1$s</string>
+    <string name="oil_error_ml">Enter a whole number of ml</string>
+    <string name="oil_error_dipstick">Enter the volume between MIN and MAX or choose “I don\'t know”</string>
+    <string name="consumable_service_in_event_hint">Service labor is counted in the maintenance itself — enter it there</string>
+    <string name="part_service_in_event_hint">Service labor is counted in the maintenance or accident itself — enter it there</string>
+    <!-- Values stored in the database in Russian, see StoredValues -->
+    <string name="stored_fuel_gasoline">Gasoline</string>
+    <string name="stored_fuel_diesel">Diesel</string>
+    <string name="stored_fuel_electric">Electric</string>
+    <string name="stored_fuel_electricity">Electricity</string>
+    <string name="stored_fuel_gas">Gas</string>
+    <string name="stored_fuel_methane">Methane (CNG)</string>
+    <string name="stored_fuel_propane">Propane-butane (LPG)</string>
+    <string name="stored_fuel_ai92">AI-92</string>
+    <string name="stored_fuel_ai92_plus">AI-92+</string>
+    <string name="stored_fuel_ai95">AI-95</string>
+    <string name="stored_fuel_ai95_plus">AI-95+</string>
+    <string name="stored_fuel_ai100">AI-100</string>
+    <string name="stored_unit_l">L</string>
+    <string name="stored_unit_m3">m³</string>
+    <string name="stored_unit_kwh">kWh</string>
+    <string name="stored_body_sedan">Sedan</string>
+    <string name="stored_body_hatchback">Hatchback</string>
+    <string name="stored_body_wagon">Station wagon</string>
+    <string name="stored_body_coupe">Coupe</string>
+    <string name="stored_body_convertible">Convertible</string>
+    <string name="stored_body_roadster">Roadster</string>
+    <string name="stored_body_targa">Targa</string>
+    <string name="stored_body_limousine">Limousine</string>
+    <string name="stored_body_suv">SUV</string>
+    <string name="stored_body_crossover">Crossover</string>
+    <string name="stored_body_pickup">Pickup</string>
+    <string name="stored_body_van">Van</string>
+    <string name="stored_body_minivan">Minivan</string>
+    <string name="stored_body_minibus">Minibus</string>
+    <string name="stored_body_compact_mpv">Compact MPV</string>
+    <string name="stored_expense_self_wash">Self-service wash</string>
+    <string name="stored_expense_accessories">Accessories</string>
+    <string name="stored_expense_car_audio">Car audio</string>
+    <string name="stored_expense_interior_detailing">Interior detailing</string>
+    <string name="stored_expense_wheels">Wheels</string>
+    <string name="stored_tires">Tires</string>
+    <string name="stored_expense_other">Other</string>
+    <string name="stored_other">Other</string>
+    <string name="stored_oil_top_up">Oil top-up</string>
+    <string name="stored_engine_oil">Engine oil</string>
+    <string name="stored_transmission_fluid">Transmission oil/fluid</string>
+    <string name="stored_brake_fluid">Brake fluid</string>
+    <string name="stored_coolant">Coolant</string>
+    <string name="stored_oil_filter">Oil filter</string>
+    <string name="stored_air_filter">Air filter</string>
+    <string name="stored_fuel_filter">Fuel filter</string>
+    <string name="stored_cabin_filter">Cabin filter</string>
+    <string name="stored_brake_pads_front">Front brake pads</string>
+    <string name="stored_brake_pads_rear">Rear brake pads</string>
+    <string name="stored_battery">Battery</string>
+    <string name="stored_transfer_case_oil">Transfer case oil</string>
+    <string name="stored_front_axle_oil">Front axle oil</string>
+    <string name="stored_rear_axle_oil">Rear axle oil</string>
+    <string name="stored_power_steering_fluid">Power steering fluid</string>
+    <string name="stored_washer_fluid">Washer fluid</string>
+    <string name="additive_switch">Additive added</string>
+    <string name="additive_name">Additive name</string>
+    <string name="additive_cost">Additive cost (₽)</string>
+    <string name="additive_included">Additive (included in cost)</string>
+    <string name="additive_default_name">Additive</string>
+    <string name="adblue_switch">AdBlue added</string>
+    <string name="adblue_liters">AdBlue, liters</string>
+    <string name="adblue_cost">AdBlue cost (₽)</string>
+    <string name="report_fuel_extra_additive">+ additive</string>
+    <string name="belts_common">If one common belt drives all accessories:</string>
+    <string name="belts_separate">If the belts are separate:</string>
+    <string name="stored_accessory_belt">Accessory belt</string>
+    <string name="stored_gas_filters">LPG/CNG filters</string>
+    <string name="stored_low_beam_bulbs">Low beam bulbs</string>
+    <string name="stored_high_beam_bulbs">High beam bulbs</string>
+    <string name="stored_timing_tensioners">Timing belt tensioners and pulleys</string>
+    <string name="stored_accessory_tensioners">Accessory belt tensioners and pulleys</string>
+    <string name="stored_tire_service">Tire fitting</string>
+    <string name="stored_fuel_additives">Fuel additives</string>
+    <string name="stored_engine_oil_additives">Engine oil additives</string>
+    <string name="stored_transmission_oil_additives">Transmission oil additives</string>
+    <string name="stored_adblue">AdBlue/DEF</string>
+    <string name="stored_transmission_filter">Automatic/CVT filter</string>
+    <string name="stored_fuel_prefilter">Fuel pre-filter</string>
+    <string name="stored_spark_plugs">Spark plugs</string>
+    <string name="stored_glow_plugs">Glow plugs</string>
+    <string name="stored_ignition_wires">Ignition wires/coils</string>
+    <string name="stored_timing_belt">Timing belt</string>
+    <string name="stored_timing_chain">Timing chain</string>
+    <string name="stored_alternator_belt">Alternator belt</string>
+    <string name="stored_ac_belt">A/C compressor belt</string>
+    <string name="stored_power_steering_belt">Power steering pump belt</string>
+    <string name="stored_water_pump_belt">Water pump belt</string>
+    <string name="stored_fan_belt">Fan belt</string>
+    <string name="stored_belt_tensioners">Belt tensioners and pulleys</string>
+    <string name="stored_brake_discs_front">Front brake discs</string>
+    <string name="stored_brake_discs_rear">Rear brake discs</string>
+    <string name="stored_brake_drums_front">Front brake drums</string>
+    <string name="stored_brake_drums_rear">Rear brake drums</string>
+    <string name="stored_wipers_front">Windshield wiper blades</string>
+    <string name="stored_wipers_rear">Rear wiper blades</string>
+    <string name="stored_headlight_bulbs">Headlight bulbs</string>
+    <string name="stored_tail_light_bulbs">Tail light bulbs</string>
+    <string name="stored_osago">OSAGO</string>
+    <string name="stored_kasko">KASKO</string>
+    <string name="stored_vehicle_tax">Vehicle tax</string>
+    <string name="stored_fine_speeding">Speeding</string>
+    <string name="stored_fine_parking">Parking and stopping</string>
+    <string name="stored_fine_red_light">Running a red light</string>
+    <string name="stored_fine_stop_line">Stop line</string>
+    <string name="stored_fine_oncoming_lane">Driving in the oncoming lane</string>
+    <string name="stored_fine_road_sign">Road sign or marking</string>
+    <string name="stored_fine_seat_belt">Seat belt</string>
+    <string name="stored_fine_phone">Phone while driving</string>
+    <string name="stored_fine_tinting">Window tint</string>
+    <string name="stored_fine_no_insurance">No OSAGO</string>
+    <string name="stored_fine_malfunction">Vehicle malfunction</string>
+    <string name="stored_currency_rub">Russian ruble</string>
+    <string name="stored_currency_usd">US dollar</string>
+    <string name="stored_currency_eur">Euro</string>
+    <string name="stored_currency_kzt">Kazakhstani tenge</string>
+    <string name="stored_currency_byn">Belarusian ruble</string>
+
+    <string name="removed_later_title">Is it installed now?</string>
+    <string name="removed_later_line">%1$s: the previous one was removed at %2$s km, but the new one was installed earlier, at %3$s km.</string>
+    <string name="removed_later_question">If the new one is on the car now, the previous one will be marked as replaced at its installation mileage. If it has already been removed, it will go to history.</string>
+    <string name="removed_later_current">Installed now</string>
+    <string name="removed_later_removed">Already removed</string>
+
+    <string name="error_consumable_dates_contradict">The date does not match the mileage: by mileage this consumable was installed before the neighbouring replacement, but by date after it. Check the date and mileage</string>
+
+    <string name="position_when_in_event_hint">The date and mileage come from the maintenance or accident — change them there</string>
+    <string name="data_check_other_parts_name">Other parts</string>
+
+    <string name="restore_media_elsewhere_title">No photos or PDFs in the archive</string>
+    <string name="restore_media_elsewhere_text">This is a backup from Yandex Disk: it contains the records, but the photos and PDFs are stored separately on the Disk. Missing files: %1$d. To get everything back, connect Yandex Disk in settings and restore the backup from there. Your current data has not been changed yet.\n\nRestore without these files?</string>
+    <string name="document_make_active">Make active</string>
+    <string name="document_make_active_text">The document will return from history, and reminders about its expiry will work again. If another document of this kind is active now, it will move to history.</string>
+    <string name="error_document_activate">Could not make the document active</string>
+
+    <string name="error_car_year">Enter the year as a number from %1$s to %2$s</string>
+
+    <string name="error_install_mileage_above_breakdown">Above breakdown mileage (%1$,d km)</string>
+
+    <string name="fine_status_discount_last_day">Last day of the discount</string>
+    <string name="fine_unpaid_confirm_title">Remove the paid mark?</string>
+    <string name="fine_unpaid_confirm_text">The payment date and amount will be erased, and the fine will count as unpaid again.</string>
+    <string name="fine_unpaid_confirm_button">Remove</string>
+    <string name="document_last_day">Last day</string>
+    <string name="document_tax_accrual_today">Accrued today</string>
+    <string name="consumable_due_today">Replacement is due today</string>
+
+    <string name="restore_waiting_title">Finishing the backup first</string>
+    <string name="restore_waiting_text">A copy of your current data is being made. The replacement will start right after that; until then you can cancel it.</string>
+    <string name="cloud_manual_waiting_network">Waiting for the internet: the backup will start once you are online.</string>
+    <string name="cloud_manual_waiting_retry">The backup could not be sent. We will try again soon.</string>
+
+    <string name="stats_maintenance_types">By work type</string>
+    <string name="stats_help_maintenance_types">What the parts were for: **repairs**, **maintenance** or **modifications**.\n\nThe type follows from what each record contains: consumables mean maintenance, and every part has its own type. Service work is not included.</string>
+    <string name="stats_blocks_empty">There is no data for the selected blocks yet. Use Customize to turn on other blocks.</string>
+
+    <!-- Колёса -->
+    <string name="wheels_title">Wheels</string>
+    <string name="wheels_tile">Wheels: tires and rims</string>
+    <string name="wheels_empty">Add the wheel sets you use. Only the set on the car accumulates mileage.</string>
+    <string name="wheel_season_summer">Summer</string>
+    <string name="wheel_season_winter">Winter</string>
+    <string name="wheel_season_all">All-season</string>
+    <string name="wheel_spare">Spare wheel</string>
+    <string name="wheel_tires">Tires</string>
+    <string name="wheel_discs">Rims</string>
+    <string name="wheel_front_left">Front left</string>
+    <string name="wheel_front_right">Front right</string>
+    <string name="wheel_rear_left">Rear left</string>
+    <string name="wheel_rear_right">Rear right</string>
+    <string name="disc_alloy">Cast alloy</string>
+    <string name="disc_steel">Steel</string>
+    <string name="disc_forged">Forged</string>
+    <string name="disc_split">Multi-piece</string>
+    <string name="disc_other">Other</string>
+    <string name="disc_params_hint">Parameters are optional; they are marked on the inner side of the rim.</string>
+    <string name="disc_diameter">Diameter, R</string>
+    <string name="disc_width">Width, J</string>
+    <string name="disc_offset">Offset, ET</string>
+    <string name="disc_pcd">PCD</string>
+    <string name="disc_dia">DIA</string>
+    <string name="tire_size">Size</string>
+    <string name="tire_size_metric">Metric</string>
+    <string name="tire_size_off_road">Off-road</string>
+    <string name="tire_size_hint">Type digits only, e.g. %1$s</string>
+    <string name="tire_load_index">Load index</string>
+    <string name="tire_speed_index">Speed index</string>
+    <string name="tire_marking">Reinforcement</string>
+    <string name="tire_marking_xl">XL (extra load)</string>
+    <string name="tire_marking_c">C (light commercial)</string>
+    <string name="tire_marking_lt">LT (light truck)</string>
+    <string name="wheel_model">Model</string>
+    <string name="wheel_set_name">Set name (optional)</string>
+    <string name="wheel_mounted_now">On the car now</string>
+    <string name="wheel_mount_date">Installed on</string>
+    <string name="wheel_mount_mileage">Car mileage when installed (km)</string>
+    <string name="wheel_old_to_reserve">Keep the old ones in reserve</string>
+    <string name="wheel_own_discs">Own rims</string>
+    <string name="wheel_move_discs">Move the rims from the removed set</string>
+    <string name="wheel_different">Wheels differ</string>
+    <string name="wheel_add_set">Add a set</string>
+    <string name="wheel_add_spare">Add a spare wheel</string>
+    <string name="wheel_add_tires">Add tires</string>
+    <string name="wheel_new_tires">New tires</string>
+    <string name="wheel_new_discs">New rims</string>
+    <string name="wheel_initial_km">Already driven (km)</string>
+    <string name="wheel_initial_km_hint">Leave empty if new</string>
+    <string name="wheel_purchase_date">Purchased on</string>
+    <string name="wheel_purchase_mileage">Car mileage at purchase (km)</string>
+    <string name="wheel_mounted_since">Installed since %1$s, from %2$s km</string>
+    <string name="wheel_dismounted">Off the car</string>
+    <string name="wheel_mount">Install</string>
+    <string name="wheel_mount_title">Install: %1$s</string>
+    <string name="wheel_replace_tires">Replace tires</string>
+    <string name="wheel_replace_discs">Replace rims</string>
+    <string name="wheel_put_tires">Fit tires</string>
+    <string name="wheel_put_discs">Fit rims</string>
+    <string name="wheel_tread_delete">Delete measurement?</string>
+    <string name="wheel_no_tires">No tires</string>
+    <string name="wheel_no_discs">No rims</string>
+    <string name="wheel_diameter_mismatch">Tire and rim diameters do not match</string>
+    <string name="wheel_edit_swap">Correct the installation date</string>
+    <string name="wheel_rotate">Rotate wheels</string>
+    <string name="wheel_rotate_hint">Each wheel keeps its own mileage.</string>
+    <string name="wheel_rotate_front_rear">Front ↔ rear</string>
+    <string name="wheel_rotate_left_right">Left ↔ right</string>
+    <string name="wheel_rotate_cross">Crosswise</string>
+    <string name="wheel_retire">Move to history</string>
+    <string name="wheel_retire_hint">Sold or discarded. Mileage and cost are kept.</string>
+    <string name="wheel_return">Return from history</string>
+    <string name="wheel_reserve">In reserve</string>
+    <string name="wheel_show_history">Show history (%1$d)</string>
+    <string name="wheel_hide_history">Hide history</string>
+    <string name="wheel_retired_on">until %1$s</string>
+    <string name="wheel_delete_item">Delete “%1$s”?</string>
+    <string name="wheel_delete_text">Cost and mileage will disappear from the log and statistics. If the wheels are sold or worn out, move them to history instead.</string>
+    <string name="wheel_delete_old_text">The mileage of the set will be lost. The tire price stays: it is recorded in the old “Tires” card, and the set can be added again from there.</string>
+    <string name="wheel_actions">Actions</string>
+    <string name="wheel_what_to_replace">What to replace</string>
+    <string name="wheel_all_four">All four</string>
+    <string name="wheel_replace_with">Replace with</string>
+    <string name="wheel_bought_new">Newly bought</string>
+    <string name="wheel_from_reserve">from reserve</string>
+    <string name="wheel_from_spare">from the spare wheel</string>
+    <string name="wheel_next">Next</string>
+    <string name="wheel_date">Date</string>
+    <string name="wheel_car_mileage">Car mileage (km)</string>
+    <string name="wheel_overdue">Replacement is due</string>
+    <string name="wheel_tread">Tread</string>
+    <string name="wheel_tread_mm">depth, mm</string>
+    <string name="wheel_tread_value">Tread %1$s mm (%2$s)</string>
+    <string name="wheel_tread_past">%1$s, %2$s km: %3$s mm</string>
+    <string name="wheel_tread_worn">below the legal limit</string>
+    <string name="wheel_tread_low">replace soon</string>
+    <string name="wheel_tread_hint">Under Russian rules a passenger car needs at least 1.6 mm.</string>
+    <string name="wheel_tread_hint_winter">Under Russian rules winter tires on a passenger car need at least 4 mm.</string>
+    <string name="wheel_error_tread">Enter a number from 0 to 30</string>
+    <string name="wheel_error_size">Finish the size or clear it</string>
+    <string name="wheel_error_empty">Add tires or rims</string>
+    <string name="wheel_error_fields">Check the highlighted fields</string>
+    <string name="wheel_error_mileage_before">Mileage is lower than at the previous installation: %1$,d km</string>
+    <string name="wheel_error_date_before">The date is before the previous installation</string>
+    <string name="settings_tread">Tread depth</string>
+    <string name="settings_tread_subtitle">Record tire measurements in the Wheels section</string>
+    <string name="settings_tire_season">Seasonal tire change reminder</string>
+    <string name="settings_tire_season_subtitle">A week before and on the chosen day, if the other season’s set is installed</string>
+    <string name="reminder_tires_winter_due">Time to install winter tires</string>
+    <string name="reminder_tires_summer_due">Time to install summer tires</string>
+    <string name="reminder_tires_winter_soon">Winter tires: in %1$s</string>
+    <string name="reminder_tires_summer_soon">Summer tires: in %1$s</string>
+
+    <!-- Переход старых записей -->
+    <string name="moved_title">Removed in this version</string>
+    <string name="moved_engine_additive">Now the “Additive added” field in the “Engine oil” card</string>
+    <string name="moved_gear_additive">Now the “Additive added” field in gearbox, transfer case and axle oils</string>
+    <string name="moved_fuel_additive">Now the “Additive added” field in “Refuelings”</string>
+    <string name="moved_adblue">Now the “AdBlue added” field in “Refuelings” (diesel)</string>
+    <string name="moved_tensioners">Now two cards: “Timing belt tensioners and pulleys” and “Accessory belt tensioners and pulleys”. Enable them in consumables settings</string>
+    <string name="moved_washer">Now record it in “Other expenses”, category “Other”</string>
+    <string name="moved_to_history">Move to history</string>
+    <string name="moved_to_history_question">Move this card to history?</string>
+    <string name="moved_to_history_text">Cost and all data are kept; the record stays in consumables history.</string>
+    <string name="moved_expense">Category removed: tires and rims are now in Consumables → Wheels</string>
+    <string name="wheel_season_unknown">Season not chosen</string>
+    <string name="wheel_season_required">Choose the season of these tires</string>
+    <string name="wheel_season_choose">Choose season</string>
+    <string name="wheel_season_card_title">Specify the tire season</string>
+    <string name="wheel_season_card_text">Your tires were moved from consumables to Wheels. Choose whether they are summer or winter and fill in the rest: model, size, rims. Until then another set cannot be installed.</string>
+    <string name="wheel_error_season_first">First choose the season of the tires installed now</string>
+    <string name="wheel_price_in_old">The price %1$s is recorded in the old “Tires” card in consumables history. You can correct it there.</string>
+    <string name="wheel_price_in_old_share">The tire price is recorded in the old “Tires” card in consumables history; this wheel’s share is %1$s. You can correct it there.</string>
+    <string name="wheel_old_price">%1$s (in the old record)</string>
+    <string name="wheel_price_hint">If the purchase is already recorded elsewhere, leave the price empty</string>
+    <string name="old_tires_title">There are more tires in history</string>
+    <string name="old_tires_hint">Add the ones you still use. If the same tires are recorded several times, add one record and enter the mileage of the others in “Already driven”.</string>
+    <string name="old_tires_add">Add as a set</string>
+    <string name="old_tires_hide">Hide this hint</string>
+    <string name="old_tires_from">from %1$s, %2$s km</string>
+    <string name="old_tires_to">until %1$s km</string>
+    <string name="old_tires_moved_section">Tires are now tracked in Wheels. If you still use these, add them as a set.</string>
+    <string name="old_tires_already">These tires were moved to Wheels. The purchase record and its price stay here.</string>
+    <string name="old_tires_price_in_wheels">The price of these tires is already entered in Wheels. Correct it there so it is not counted twice.</string>
+    <string name="old_tires_removed_earlier">In Wheels these tires were already removed at %1$,d km, so they cannot be installed later</string>
+    <string name="old_tires_delete_note">The tire price (%1$s) will disappear from statistics. If the tires are in Wheels, the set stays without a price, and you can enter it there.</string>
 </resources>

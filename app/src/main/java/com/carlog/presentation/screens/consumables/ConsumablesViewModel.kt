@@ -1,5 +1,7 @@
 package com.carlog.presentation.screens.consumables
 
+import com.carlog.domain.model.ConsumableFormRules
+import com.carlog.presentation.components.ActionErrors
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -19,6 +21,11 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import com.carlog.R
+import com.carlog.util.DateUtils
+import java.time.LocalDate
+import com.carlog.util.UiText
+import com.carlog.util.toUiText
 
 data class ConsumableWithStatus(
     val category: String,
@@ -34,7 +41,7 @@ sealed class ConsumablesUiState {
         val activeConsumables: List<ConsumableWithStatus>,
         val currentMileage: Int
     ) : ConsumablesUiState()
-    data class Error(val message: String) : ConsumablesUiState()
+    data class Error(val message: UiText) : ConsumablesUiState()
 }
 
 @HiltViewModel
@@ -47,6 +54,9 @@ class ConsumablesViewModel @Inject constructor(
     private val dataChangeNotifier: DataChangeNotifier,
     savedStateHandle: SavedStateHandle
 ) : ViewModel() {
+
+    /** Сбои действий, у которых нет своей формы */
+    val actionErrors = ActionErrors()
     
     private val carId: Long = savedStateHandle.get<Long>("carId") ?: 0L
     
@@ -59,6 +69,14 @@ class ConsumablesViewModel @Inject constructor(
     private val _showFirstLaunchDialog = MutableStateFlow(false)
     val showFirstLaunchDialog: StateFlow<Boolean> = _showFirstLaunchDialog.asStateFlow()
     
+    /** День, на который посчитаны сроки */
+    private val today = MutableStateFlow(LocalDate.now())
+
+    /** Экран снова на виду: если наступил новый день, сроки пересчитываются */
+    fun refreshToday(now: LocalDate = LocalDate.now()) {
+        today.value = now
+    }
+
     init {
         loadConsumables()
         loadAvailableCategories()
@@ -75,9 +93,9 @@ class ConsumablesViewModel @Inject constructor(
     
     private fun loadAvailableCategories() {
         viewModelScope.launch {
-            preferences.selectedCategories.collect { selected ->
-                _availableCategories.value = ConsumableCategories.STANDARD_CATEGORIES + selected
-            }
+            combine(carRepository.getCarById(carId), preferences.selectedCategories(carId)) { car, selected ->
+                ConsumableCategories.availableFor(car, selected)
+            }.collect { _availableCategories.value = it }
         }
     }
     
@@ -87,15 +105,19 @@ class ConsumablesViewModel @Inject constructor(
                 combine(
                     consumableRepository.getActiveConsumablesByCarId(carId),
                     carRepository.getCarById(carId),
-                    preferences.selectedCategories,
+                    preferences.selectedCategories(carId),
                     consumableRepository.getConsumablesByCategory(carId, OilConsumptionCalculator.ENGINE_OIL),
-                    combine(oilTopUpRepository.getTopUpsByCarId(carId), appPreferences.oilConsumptionEnabled, ::Pair)
-                ) { consumables, car, selectedCategories, oils, (topUps, oilEnabled) ->
+                    combine(oilTopUpRepository.getTopUpsByCarId(carId), appPreferences.oilConsumptionEnabled, today, ::Triple)
+                ) { consumables, car, selectedCategories, oils, (topUps, oilEnabled, day) ->
                     val currentMileage = car?.currentMileage ?: 0
-                    // distinct обязателен: selectedCategories может содержать стандартную
-                    // категорию, и тогда на экране рисовались две одинаковые карточки
+                    // Установленный расходник показываем, даже если его категория не выбрана:
+                    // выбор хранится на телефоне и после восстановления на другом пропадал.
+                    // «Другое» — разовые позиции обслуживания, плитки у них нет
+                    val installed = consumables.map { it.category }
+                        .filter { ConsumableFormRules.supportsReminders(it) }
+                    // distinct обязателен: установленная категория обычно есть и среди выбранных
                     val allCategories =
-                        (ConsumableCategories.STANDARD_CATEGORIES + selectedCategories).distinct()
+                        (ConsumableCategories.availableFor(car, selectedCategories) + installed).distinct()
                     
                     // Группируем расходники по категориям
                     val consumablesByCategory = consumables.groupBy { it.category }
@@ -110,7 +132,7 @@ class ConsumablesViewModel @Inject constructor(
                             category = category,
                             consumable = consumable,
                             statusInfo = consumable?.let { 
-                                ConsumableStatus.calculateStatus(it, currentMileage)
+                                ConsumableStatus.calculateStatus(it, currentMileage, DateUtils.startOfDayMillis(day))
                             },
                             oil = consumable?.let { c -> oilIntervals.firstOrNull { it.oil.id == c.id } }
                         )
@@ -121,12 +143,12 @@ class ConsumablesViewModel @Inject constructor(
                         currentMileage = currentMileage
                     )
                 }.catch { e ->
-                    _uiState.value = ConsumablesUiState.Error(e.message ?: "Ошибка загрузки")
+                    _uiState.value = ConsumablesUiState.Error(e.toUiText(R.string.error_loading))
                 }.collect { state ->
                     _uiState.value = state
                 }
             } catch (e: Exception) {
-                _uiState.value = ConsumablesUiState.Error(e.message ?: "Ошибка загрузки")
+                _uiState.value = ConsumablesUiState.Error(e.toUiText(R.string.error_loading))
             }
         }
     }
@@ -137,7 +159,7 @@ class ConsumablesViewModel @Inject constructor(
      * пробеге выше текущего) и уведомление для авто-бэкапа (правило 5).
      */
     fun addTopUp(date: Long, mileage: Int, volume: Double, cost: Double?) {
-        viewModelScope.launch {
+        actionErrors.launch(viewModelScope) {
             val now = System.currentTimeMillis()
             oilTopUpRepository.insertTopUp(
                 OilTopUp(

@@ -1,6 +1,8 @@
 package com.carlog.presentation.screens.settings
 
-import android.widget.Toast
+import com.carlog.presentation.screens.backup.errorReason
+import com.carlog.data.diagnostics.DiagnosticLog
+import com.carlog.data.diagnostics.DiagnosticArea
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -21,9 +23,6 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.compose.ui.res.stringResource
 import com.carlog.R
 import com.carlog.data.backup.BackupInfo
-import com.carlog.presentation.screens.backup.restoreErrorMessage
-import com.carlog.util.AppRestart
-import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.*
 import kotlin.math.roundToInt
@@ -34,18 +33,17 @@ fun RestoreBackupScreen(
     onNavigateBack: () -> Unit,
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    
     var availableBackups by remember { mutableStateOf<List<BackupInfo>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var selectedBackup by remember { mutableStateOf<BackupInfo?>(null) }
     var showConfirmDialog by remember { mutableStateOf(false) }
-    var isRestoring by remember { mutableStateOf(false) }
     
-    // Загрузка списка бэкапов
-    LaunchedEffect(Unit) {
+    val context = LocalContext.current
+    var attempt by remember { mutableIntStateOf(0) }
+
+    // Загрузка списка бэкапов; «Повторить» запускает её заново
+    LaunchedEffect(attempt) {
         isLoading = true
         error = null
         val result = viewModel.getAvailableBackups()
@@ -55,7 +53,8 @@ fun RestoreBackupScreen(
                 isLoading = false
             },
             onFailure = { e ->
-                error = e.message
+                DiagnosticLog.recordError(DiagnosticArea.BACKUP, "backup_list_failed", e)
+                error = errorReason(context, e)
                 isLoading = false
             }
         )
@@ -108,6 +107,8 @@ fun RestoreBackupScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.error
                         )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Button(onClick = { attempt++ }) { Text(stringResource(R.string.restore_retry)) }
                     }
                 }
                 availableBackups.isEmpty() -> {
@@ -202,33 +203,9 @@ fun RestoreBackupScreen(
                 TextButton(
                     onClick = {
                         showConfirmDialog = false
-                        isRestoring = true
-                        scope.launch {
-                            val result = viewModel.restoreFromBackup(selectedBackup!!.remotePath)
-                            result.fold(
-                                onSuccess = {
-                                    Toast.makeText(
-                                        context,
-                                        context.getString(R.string.restore_done_restarting),
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-
-                                    // Полный перезапуск процесса: recreate() сохранил бы
-                                    // ViewModel'ы и закрытую БД — экраны показывали бы старые данные
-                                    AppRestart.restart(context)
-                                },
-                                onFailure = { e ->
-                                    isRestoring = false
-                                    Toast.makeText(
-                                        context,
-                                        restoreErrorMessage(context, e, R.string.restore_failed),
-                                        Toast.LENGTH_LONG
-                                    ).show()
-                                }
-                            )
-                        }
+                        // Ход, итог и перезапуск — в RestoreRunner и RestoreOverlay
+                        viewModel.startCloudRestore(selectedBackup!!.remotePath)
                     },
-                    enabled = !isRestoring,
                     colors = ButtonDefaults.textButtonColors(
                         contentColor = MaterialTheme.colorScheme.error
                     )
@@ -238,8 +215,7 @@ fun RestoreBackupScreen(
             },
             dismissButton = {
                 TextButton(
-                    onClick = { showConfirmDialog = false },
-                    enabled = !isRestoring
+                    onClick = { showConfirmDialog = false }
                 ) {
                     Text(stringResource(R.string.cancel))
                 }

@@ -33,6 +33,7 @@ fun CloudBackupSection(
     onAutoDeleteToggle: (Boolean) -> Unit,
     onWifiOnlyToggle: (Boolean) -> Unit,
     onManualBackup: () -> Unit,
+    onCancelManualBackup: () -> Unit,
     onRestoreBackup: () -> Unit,
     onDismissBatteryHint: () -> Unit,
     backupLog: () -> List<BackupLogEntry>,
@@ -220,7 +221,8 @@ fun CloudBackupSection(
 
             OutlinedButton(
                 onClick = onRestoreBackup,
-                enabled = !cloudBackupState.isLoading,
+                // Копия, которая только ждёт связи, восстановлению не мешает
+                enabled = !cloudBackupState.isLoading || cloudBackupState.manualWaiting != null,
                 modifier = Modifier.weight(1f)
             ) {
                 Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -229,11 +231,42 @@ fun CloudBackupSection(
             }
         }
 
-        if (cloudBackupState.isLoading) {
+        val waiting = cloudBackupState.manualWaiting
+        if (waiting != null) {
+            // Раньше и здесь бежала полоса: без интернета она не кончалась и ничего не объясняла
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(
+                        when (waiting) {
+                            ManualBackupWaiting.NETWORK -> R.string.cloud_manual_waiting_network
+                            ManualBackupWaiting.RETRY -> R.string.cloud_manual_waiting_retry
+                        }
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = onCancelManualBackup) { Text(stringResource(R.string.cancel)) }
+            }
+        } else if (cloudBackupState.isLoading) {
             LinearProgressIndicator(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
+            )
+        }
+
+        cloudBackupState.manualError?.let { type ->
+            Text(
+                text = stringResource(type.messageRes()),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
             )
         }
 

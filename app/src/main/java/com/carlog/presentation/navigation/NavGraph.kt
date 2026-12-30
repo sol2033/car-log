@@ -53,10 +53,10 @@ fun NavGraph(
         popExitTransition = { exitTransition() }
     ) {
         // Language Selection Screen (First Launch)
-        composable(route = Screen.LanguageSelection.route) {
+        composable(route = Screen.LanguageSelection.route) { backStackEntry ->
             com.carlog.presentation.screens.language.LanguageSelectionScreen(
                 onLanguageSelected = {
-                    navController.navigate(Screen.Welcome.route) {
+                    navController.navigateFrom(backStackEntry, Screen.Welcome.route) {
                         popUpTo(Screen.LanguageSelection.route) { inclusive = true }
                     }
                 }
@@ -64,15 +64,15 @@ fun NavGraph(
         }
         
         // Welcome Screen (First Launch)
-        composable(route = Screen.Welcome.route) {
+        composable(route = Screen.Welcome.route) { backStackEntry ->
             com.carlog.presentation.screens.welcome.WelcomeScreen(
                 onSkip = {
-                    navController.navigate(Screen.CarList.route) {
+                    navController.navigateFrom(backStackEntry, Screen.CarList.route) {
                         popUpTo(Screen.Welcome.route) { inclusive = true }
                     }
                 },
                 onReadInfo = {
-                    navController.navigate("${Screen.AppInfo.route}?firstTime=true") {
+                    navController.navigateFrom(backStackEntry, "${Screen.AppInfo.route}?firstTime=true") {
                         popUpTo(Screen.Welcome.route) { inclusive = true }
                     }
                 }
@@ -93,39 +93,37 @@ fun NavGraph(
             com.carlog.presentation.screens.info.AppInfoScreen(
                 isFirstTime = isFirstTime,
                 onNavigateBack = {
-                    navController.navigate(Screen.CarList.route) {
-                        popUpTo(Screen.AppInfo.route) { inclusive = true }
-                    }
+                    navController.leaveAppInfo(backStackEntry, isFirstTime)
                 }
             )
         }
         
         // Car List Screen
-        composable(route = Screen.CarList.route) {
+        composable(route = Screen.CarList.route) { backStackEntry ->
             CarListScreen(
                 onCarClick = { carId ->
-                    navController.navigate(Screen.CarDetail.createRoute(carId))
+                    navController.navigateFrom(backStackEntry, Screen.CarDetail.createRoute(carId))
                 },
                 onAddCarClick = {
-                    navController.navigate(Screen.AddCar.route)
+                    navController.navigateFrom(backStackEntry, Screen.AddCar.route)
                 },
                 onBackupClick = {
-                    navController.navigate(Screen.Backup.route)
+                    navController.navigateFrom(backStackEntry, Screen.Backup.route)
                 },
                 onSettingsClick = {
-                    navController.navigate(Screen.Settings.route)
+                    navController.navigateFrom(backStackEntry, Screen.Settings.route)
                 },
                 onInfoClick = {
-                    navController.navigate(Screen.AppInfo.route)
+                    navController.navigateFrom(backStackEntry, Screen.AppInfo.route)
                 }
             )
         }
         
         // Add Car Screen
-        composable(route = Screen.AddCar.route) {
+        composable(route = Screen.AddCar.route) { backStackEntry ->
             AddCarScreen(
                 onNavigateBack = {
-                    navController.popBackStack()
+                    navController.popFrom(backStackEntry)
                 }
             )
         }
@@ -141,37 +139,37 @@ fun NavGraph(
             CarDetailScreen(
                 carId = carId,
                 onNavigateBack = {
-                    navController.popBackStack()
+                    navController.popFrom(backStackEntry)
                 },
                 onNavigateToEdit = { id ->
-                    navController.navigate(Screen.EditCar.createRoute(id))
+                    navController.navigateFrom(backStackEntry, Screen.EditCar.createRoute(id))
                 },
                 onNavigateToParts = { id ->
-                    navController.navigate(Screen.Parts.createRoute(id))
+                    navController.navigateFrom(backStackEntry, Screen.Parts.createRoute(id))
                 },
                 onNavigateToBreakdowns = { id ->
-                    navController.navigate(Screen.Breakdowns.createRoute(id))
+                    navController.navigateFrom(backStackEntry, Screen.Breakdowns.createRoute(id))
                 },
                 onNavigateToAccidents = { id ->
-                    navController.navigate(Screen.Accidents.createRoute(id))
+                    navController.navigateFrom(backStackEntry, Screen.Accidents.createRoute(id))
                 },
                 onNavigateToConsumables = { id ->
-                    navController.navigate(Screen.Consumables.createRoute(id))
+                    navController.navigateFrom(backStackEntry, Screen.Consumables.createRoute(id))
                 },
                 onNavigateToStatistics = { id ->
-                    navController.navigate(Screen.Statistics.createRoute(id))
+                    navController.navigateFrom(backStackEntry, Screen.Statistics.createRoute(id))
                 },
                 onNavigateToRefuelings = { id ->
-                    navController.navigate(Screen.Refuelings.createRoute(id))
+                    navController.navigateFrom(backStackEntry, Screen.Refuelings.createRoute(id))
                 },
                 onNavigateToExpenses = { id ->
-                    navController.navigate(Screen.Expenses.createRoute(id))
+                    navController.navigateFrom(backStackEntry, Screen.Expenses.createRoute(id))
                 },
                 onNavigateToFines = { id ->
-                    navController.navigate(Screen.Fines.createRoute(id))
+                    navController.navigateFrom(backStackEntry, Screen.Fines.createRoute(id))
                 },
                 onNavigateToDocuments = { id ->
-                    navController.navigate(Screen.Documents.createRoute(id))
+                    navController.navigateFrom(backStackEntry, Screen.Documents.createRoute(id))
                 }
             )
         }
@@ -182,49 +180,49 @@ fun NavGraph(
             arguments = listOf(
                 navArgument("carId") { type = NavType.LongType }
             )
-        ) { _ ->
+        ) { backStackEntry ->
             AddCarScreen(
                 onNavigateBack = {
-                    navController.popBackStack()
+                    navController.popFrom(backStackEntry)
                 }
             )
         }
         
         // Settings Screen
-        composable(route = Screen.Settings.route) {
+        composable(route = Screen.Settings.route) { backStackEntry ->
             com.carlog.presentation.screens.settings.SettingsScreen(
-                onNavigateBack = { navController.popBackStack() },
-                onNavigateToDataCheck = { navController.navigate(Screen.DataCheck.route) },
-                onNavigateToDiagnostics = { navController.navigate(Screen.Diagnostics.route) }
+                onNavigateBack = { navController.popFrom(backStackEntry) },
+                onNavigateToDataCheck = { navController.navigateFrom(backStackEntry, Screen.DataCheck.route) },
+                onNavigateToDiagnostics = { navController.navigateFrom(backStackEntry, Screen.Diagnostics.route) }
             )
         }
 
         // Проверка данных: находки и точечные исправления
-        composable(route = Screen.Diagnostics.route) {
+        composable(route = Screen.Diagnostics.route) { backStackEntry ->
             com.carlog.presentation.screens.diagnostics.DiagnosticsScreen(
-                onNavigateBack = { navController.popBackStack() }
+                onNavigateBack = { navController.popFrom(backStackEntry) }
             )
         }
 
-        composable(route = Screen.DataCheck.route) {
+        composable(route = Screen.DataCheck.route) { backStackEntry ->
             com.carlog.presentation.screens.integrity.DataCheckScreen(
-                onNavigateBack = { navController.popBackStack() },
-                onNavigateToBackup = { navController.navigate(Screen.Backup.route) }
+                onNavigateBack = { navController.popFrom(backStackEntry) },
+                onNavigateToBackup = { navController.navigateFrom(backStackEntry, Screen.Backup.route) }
             )
         }
         
         // Backup Screen
-        composable(route = Screen.Backup.route) {
+        composable(route = Screen.Backup.route) { backStackEntry ->
             com.carlog.presentation.screens.backup.BackupScreen(
-                onNavigateBack = { navController.popBackStack() },
-                onNavigateToRestoreBackup = { navController.navigate(Screen.RestoreBackup.route) }
+                onNavigateBack = { navController.popFrom(backStackEntry) },
+                onNavigateToRestoreBackup = { navController.navigateFrom(backStackEntry, Screen.RestoreBackup.route) }
             )
         }
         
         // Restore Backup Screen
-        composable(route = Screen.RestoreBackup.route) {
+        composable(route = Screen.RestoreBackup.route) { backStackEntry ->
             com.carlog.presentation.screens.settings.RestoreBackupScreen(
-                onNavigateBack = { navController.popBackStack() }
+                onNavigateBack = { navController.popFrom(backStackEntry) }
             )
         }
         
@@ -238,12 +236,12 @@ fun NavGraph(
             val carId = backStackEntry.arguments?.getLong("carId") ?: return@composable
             PartsScreen(
                 carId = carId,
-                onNavigateBack = { navController.popBackStack() },
+                onNavigateBack = { navController.popFrom(backStackEntry) },
                 onNavigateToAddPart = { id ->
-                    navController.navigate(Screen.AddPart.createRoute(id))
+                    navController.navigateFrom(backStackEntry, Screen.AddPart.createRoute(id))
                 },
                 onNavigateToPartDetail = { cId, partId ->
-                    navController.navigate(Screen.PartDetail.createRoute(cId, partId))
+                    navController.navigateFrom(backStackEntry, Screen.PartDetail.createRoute(cId, partId))
                 }
             )
         }
@@ -261,12 +259,12 @@ fun NavGraph(
             PartDetailScreen(
                 carId = carId,
                 partId = partId,
-                onNavigateBack = { navController.popBackStack() },
+                onNavigateBack = { navController.popFrom(backStackEntry) },
                 onNavigateToEdit = { cId, pId ->
-                    navController.navigate(Screen.EditPart.createRoute(cId, pId))
+                    navController.navigateFrom(backStackEntry, Screen.EditPart.createRoute(cId, pId))
                 },
                 onNavigateToAddPart = { cId ->
-                    navController.navigate(Screen.AddPart.createRoute(cId))
+                    navController.navigateFrom(backStackEntry, Screen.AddPart.createRoute(cId))
                 }
             )
         }
@@ -277,9 +275,9 @@ fun NavGraph(
             arguments = listOf(
                 navArgument("carId") { type = NavType.LongType }
             )
-        ) { _ ->
+        ) { backStackEntry ->
             AddPartScreen(
-                onNavigateBack = { navController.popBackStack() }
+                onNavigateBack = { navController.popFrom(backStackEntry) }
             )
         }
         
@@ -290,9 +288,9 @@ fun NavGraph(
                 navArgument("carId") { type = NavType.LongType },
                 navArgument("partId") { type = NavType.LongType }
             )
-        ) { _ ->
+        ) { backStackEntry ->
             AddPartScreen(
-                onNavigateBack = { navController.popBackStack() }
+                onNavigateBack = { navController.popFrom(backStackEntry) }
             )
         }
         
@@ -306,12 +304,12 @@ fun NavGraph(
             val carId = backStackEntry.arguments?.getLong("carId") ?: return@composable
             BreakdownsScreen(
                 carId = carId,
-                onNavigateBack = { navController.popBackStack() },
+                onNavigateBack = { navController.popFrom(backStackEntry) },
                 onNavigateToAddBreakdown = { id ->
-                    navController.navigate(Screen.AddBreakdown.createRoute(id))
+                    navController.navigateFrom(backStackEntry, Screen.AddBreakdown.createRoute(id))
                 },
                 onNavigateToBreakdownDetail = { cId, breakdownId ->
-                    navController.navigate(Screen.BreakdownDetail.createRoute(cId, breakdownId))
+                    navController.navigateFrom(backStackEntry, Screen.BreakdownDetail.createRoute(cId, breakdownId))
                 }
             )
         }
@@ -329,9 +327,9 @@ fun NavGraph(
             BreakdownDetailScreen(
                 carId = carId,
                 breakdownId = breakdownId,
-                onNavigateBack = { navController.popBackStack() },
+                onNavigateBack = { navController.popFrom(backStackEntry) },
                 onNavigateToEdit = { cId, bId ->
-                    navController.navigate(Screen.EditBreakdown.createRoute(cId, bId))
+                    navController.navigateFrom(backStackEntry, Screen.EditBreakdown.createRoute(cId, bId))
                 }
             )
         }
@@ -342,9 +340,9 @@ fun NavGraph(
             arguments = listOf(
                 navArgument("carId") { type = NavType.LongType }
             )
-        ) { _ ->
+        ) { backStackEntry ->
             AddBreakdownScreen(
-                onNavigateBack = { navController.popBackStack() }
+                onNavigateBack = { navController.popFrom(backStackEntry) }
             )
         }
 
@@ -355,9 +353,9 @@ fun NavGraph(
                 navArgument("carId") { type = NavType.LongType },
                 navArgument("breakdownId") { type = NavType.LongType }
             )
-        ) { _ ->
+        ) { backStackEntry ->
             AddBreakdownScreen(
-                onNavigateBack = { navController.popBackStack() }
+                onNavigateBack = { navController.popFrom(backStackEntry) }
             )
         }
         
@@ -371,12 +369,12 @@ fun NavGraph(
             val carId = backStackEntry.arguments?.getLong("carId") ?: return@composable
             AccidentsScreen(
                 carId = carId,
-                onNavigateBack = { navController.popBackStack() },
+                onNavigateBack = { navController.popFrom(backStackEntry) },
                 onNavigateToAddAccident = { id ->
-                    navController.navigate(Screen.AddAccident.createRoute(id))
+                    navController.navigateFrom(backStackEntry, Screen.AddAccident.createRoute(id))
                 },
                 onNavigateToAccidentDetail = { cId, accidentId ->
-                    navController.navigate(Screen.AccidentDetail.createRoute(cId, accidentId))
+                    navController.navigateFrom(backStackEntry, Screen.AccidentDetail.createRoute(cId, accidentId))
                 }
             )
         }
@@ -393,9 +391,9 @@ fun NavGraph(
             val accidentId = backStackEntry.arguments?.getLong("accidentId") ?: return@composable
             AccidentDetailScreen(
                 accidentId = accidentId,
-                onNavigateBack = { navController.popBackStack() },
+                onNavigateBack = { navController.popFrom(backStackEntry) },
                 onNavigateToEdit = { aId ->
-                    navController.navigate(Screen.EditAccident.createRoute(carId, aId))
+                    navController.navigateFrom(backStackEntry, Screen.EditAccident.createRoute(carId, aId))
                 }
             )
         }
@@ -406,9 +404,9 @@ fun NavGraph(
             arguments = listOf(
                 navArgument("carId") { type = NavType.LongType }
             )
-        ) { _ ->
+        ) { backStackEntry ->
             AddAccidentScreen(
-                onNavigateBack = { navController.popBackStack() }
+                onNavigateBack = { navController.popFrom(backStackEntry) }
             )
         }
         
@@ -423,7 +421,7 @@ fun NavGraph(
             val accidentId = backStackEntry.arguments?.getLong("accidentId") ?: return@composable
             AddAccidentScreen(
                 accidentId = accidentId,
-                onNavigateBack = { navController.popBackStack() }
+                onNavigateBack = { navController.popFrom(backStackEntry) }
             )
         }
         
@@ -437,22 +435,59 @@ fun NavGraph(
             val carId = backStackEntry.arguments?.getLong("carId") ?: return@composable
             ConsumablesScreen(
                 carId = carId,
-                onNavigateBack = { navController.popBackStack() },
+                onNavigateBack = { navController.popFrom(backStackEntry) },
                 onNavigateToConsumableDetail = { consumableId ->
-                    navController.navigate(Screen.ConsumableDetail.createRoute(carId, consumableId))
+                    navController.navigateFrom(backStackEntry, Screen.ConsumableDetail.createRoute(carId, consumableId))
                 },
                 onNavigateToAddConsumable = { id, category ->
-                    navController.navigate(Screen.AddConsumable.createRoute(id, category))
+                    navController.navigateFrom(backStackEntry, Screen.AddConsumable.createRoute(id, category))
                 },
                 onNavigateToHistory = { id ->
-                    navController.navigate(Screen.ConsumablesHistory.createRoute(id))
+                    navController.navigateFrom(backStackEntry, Screen.ConsumablesHistory.createRoute(id))
                 },
                 onNavigateToSettings = { id ->
-                    navController.navigate(Screen.ConsumablesSettings.createRoute(id))
+                    navController.navigateFrom(backStackEntry, Screen.ConsumablesSettings.createRoute(id))
+                },
+                wheelsTile = {
+                    com.carlog.presentation.screens.wheels.WheelsTile(
+                        viewModel = androidx.hilt.navigation.compose.hiltViewModel(),
+                        onOpen = { navController.navigateFrom(backStackEntry, Screen.Wheels.createRoute(carId)) },
+                        onEditSet = { setId -> navController.navigateFrom(backStackEntry, Screen.WheelForm.edit(carId, setId)) }
+                    )
                 }
             )
         }
         
+        // Колёса
+        composable(
+            route = Screen.Wheels.route,
+            arguments = listOf(navArgument("carId") { type = NavType.LongType })
+        ) { backStackEntry ->
+            val carId = backStackEntry.arguments?.getLong("carId") ?: return@composable
+            com.carlog.presentation.screens.wheels.WheelsScreen(
+                onNavigateBack = { navController.popFrom(backStackEntry) },
+                onAddSet = { spare -> navController.navigateFrom(backStackEntry, Screen.WheelForm.newSet(carId, spare)) },
+                onEditSet = { setId -> navController.navigateFrom(backStackEntry, Screen.WheelForm.edit(carId, setId)) },
+                onReplace = { setId, kind, position ->
+                    navController.navigateFrom(backStackEntry, Screen.WheelForm.replace(carId, setId, kind.name, position?.name))
+                },
+                onOpenSettings = { navController.navigateFrom(backStackEntry, Screen.Settings.route) }
+            )
+        }
+
+        composable(
+            route = Screen.WheelForm.route,
+            arguments = listOf(
+                navArgument("carId") { type = NavType.LongType },
+                navArgument("setId") { type = NavType.LongType; defaultValue = -1L },
+                navArgument("spare") { type = NavType.BoolType; defaultValue = false },
+                navArgument("kind") { type = NavType.StringType; nullable = true; defaultValue = null },
+                navArgument("position") { type = NavType.StringType; nullable = true; defaultValue = null }
+            )
+        ) { backStackEntry ->
+            com.carlog.presentation.screens.wheels.WheelFormScreen(onNavigateBack = { navController.popFrom(backStackEntry) })
+        }
+
         // Consumable Detail Screen
         composable(
             route = Screen.ConsumableDetail.route,
@@ -466,15 +501,23 @@ fun NavGraph(
             ConsumableDetailScreen(
                 carId = carId,
                 consumableId = consumableId,
-                onNavigateBack = { navController.popBackStack() },
+                onNavigateBack = { navController.popFrom(backStackEntry) },
                 onNavigateToEdit = { cId, conId ->
-                    navController.navigate(Screen.EditConsumable.createRoute(cId, conId))
+                    navController.navigateFrom(backStackEntry, Screen.EditConsumable.createRoute(cId, conId))
                 },
                 onNavigateToAddConsumable = { cId, category ->
-                    navController.navigate(Screen.AddConsumable.createRoute(cId, category))
+                    navController.navigateFrom(backStackEntry, Screen.AddConsumable.createRoute(cId, category))
                 },
                 onNavigateToReplacement = { cId, category, date, mileage ->
-                    navController.navigate(Screen.AddConsumable.createReplacementRoute(cId, category, date, mileage))
+                    navController.navigateFrom(backStackEntry, Screen.AddConsumable.createReplacementRoute(cId, category, date, mileage))
+                },
+                oldTires = { old ->
+                    com.carlog.presentation.screens.wheels.OldTiresCard(
+                        old = old,
+                        viewModel = androidx.hilt.navigation.compose.hiltViewModel(),
+                        onOpenWheels = { navController.navigateFrom(backStackEntry, Screen.Wheels.createRoute(carId)) },
+                        onEditSet = { setId -> navController.navigateFrom(backStackEntry, Screen.WheelForm.edit(carId, setId)) }
+                    )
                 }
             )
         }
@@ -499,10 +542,10 @@ fun NavGraph(
                     defaultValue = -1
                 }
             )
-        ) { _ ->
+        ) { backStackEntry ->
             AddConsumableScreen(
                 consumableId = null,
-                onNavigateBack = { navController.popBackStack() }
+                onNavigateBack = { navController.popFrom(backStackEntry) }
             )
         }
         
@@ -517,7 +560,7 @@ fun NavGraph(
             val consumableId = backStackEntry.arguments?.getLong("consumableId") ?: return@composable
             AddConsumableScreen(
                 consumableId = consumableId,
-                onNavigateBack = { navController.popBackStack() }
+                onNavigateBack = { navController.popFrom(backStackEntry) }
             )
         }
         
@@ -531,9 +574,9 @@ fun NavGraph(
             val carId = backStackEntry.arguments?.getLong("carId") ?: return@composable
             ConsumablesHistoryScreen(
                 carId = carId,
-                onNavigateBack = { navController.popBackStack() },
+                onNavigateBack = { navController.popFrom(backStackEntry) },
                 onNavigateToCategoryHistory = { id, category ->
-                    navController.navigate(Screen.CategoryHistory.createRoute(id, category))
+                    navController.navigateFrom(backStackEntry, Screen.CategoryHistory.createRoute(id, category))
                 }
             )
         }
@@ -551,9 +594,9 @@ fun NavGraph(
             val category = java.net.URLDecoder.decode(encodedCategory, "UTF-8")
             CategoryHistoryScreen(
                 category = category,
-                onNavigateBack = { navController.popBackStack() },
+                onNavigateBack = { navController.popFrom(backStackEntry) },
                 onConsumableClick = { consumableId ->
-                    navController.navigate(Screen.ConsumableDetail.createRoute(carId, consumableId))
+                    navController.navigateFrom(backStackEntry, Screen.ConsumableDetail.createRoute(carId, consumableId))
                 }
             )
         }
@@ -564,9 +607,9 @@ fun NavGraph(
             arguments = listOf(
                 navArgument("carId") { type = NavType.LongType }
             )
-        ) { _ ->
+        ) { backStackEntry ->
             ConsumablesSettingsScreen(
-                onNavigateBack = { navController.popBackStack() }
+                onNavigateBack = { navController.popFrom(backStackEntry) }
             )
         }
         
@@ -579,15 +622,15 @@ fun NavGraph(
         ) { backStackEntry ->
             val carId = backStackEntry.arguments?.getLong("carId") ?: return@composable
             com.carlog.presentation.screens.statistics.StatisticsScreen(
-                onNavigateBack = { navController.popBackStack() },
+                onNavigateBack = { navController.popFrom(backStackEntry) },
                 onNavigateToBreakdowns = { 
-                    navController.navigate(Screen.Breakdowns.createRoute(carId))
+                    navController.navigateFrom(backStackEntry, Screen.Breakdowns.createRoute(carId))
                 },
                 onNavigateToConsumables = {
-                    navController.navigate(Screen.Consumables.createRoute(carId))
+                    navController.navigateFrom(backStackEntry, Screen.Consumables.createRoute(carId))
                 },
                 onNavigateToReport = {
-                    navController.navigate(Screen.ReportExport.createRoute(carId))
+                    navController.navigateFrom(backStackEntry, Screen.ReportExport.createRoute(carId))
                 }
             )
         }
@@ -598,9 +641,9 @@ fun NavGraph(
             arguments = listOf(
                 navArgument("carId") { type = NavType.LongType }
             )
-        ) {
+        ) { backStackEntry ->
             com.carlog.presentation.screens.report.ReportExportScreen(
-                onNavigateBack = { navController.popBackStack() }
+                onNavigateBack = { navController.popFrom(backStackEntry) }
             )
         }
         
@@ -614,9 +657,9 @@ fun NavGraph(
             val carId = backStackEntry.arguments?.getLong("carId") ?: return@composable
             com.carlog.presentation.screens.refuelings.RefuelingsScreen(
                 carId = carId,
-                onNavigateBack = { navController.popBackStack() },
+                onNavigateBack = { navController.popFrom(backStackEntry) },
                 onNavigateToAddRefueling = { cId, refuelingId ->
-                    navController.navigate(Screen.AddRefueling.createRoute(cId, refuelingId))
+                    navController.navigateFrom(backStackEntry, Screen.AddRefueling.createRoute(cId, refuelingId))
                 }
             )
         }
@@ -639,7 +682,7 @@ fun NavGraph(
             com.carlog.presentation.screens.refuelings.AddRefuelingScreen(
                 carId = carId,
                 refuelingId = refuelingId,
-                onNavigateBack = { navController.popBackStack() }
+                onNavigateBack = { navController.popFrom(backStackEntry) }
             )
         }
         
@@ -653,12 +696,12 @@ fun NavGraph(
             val carId = backStackEntry.arguments?.getLong("carId") ?: return@composable
             com.carlog.presentation.screens.expenses.ExpensesScreen(
                 carId = carId,
-                onNavigateBack = { navController.popBackStack() },
+                onNavigateBack = { navController.popFrom(backStackEntry) },
                 onNavigateToAddExpense = { cId, expenseId ->
-                    navController.navigate(Screen.AddExpense.createRoute(cId, expenseId))
+                    navController.navigateFrom(backStackEntry, Screen.AddExpense.createRoute(cId, expenseId))
                 },
                 onNavigateToExpenseDetail = { expenseId ->
-                    navController.navigate(Screen.ExpenseDetail.createRoute(expenseId))
+                    navController.navigateFrom(backStackEntry, Screen.ExpenseDetail.createRoute(expenseId))
                 }
             )
         }
@@ -674,9 +717,9 @@ fun NavGraph(
                     defaultValue = null
                 }
             )
-        ) { _ ->
+        ) { backStackEntry ->
             com.carlog.presentation.screens.expenses.AddExpenseScreen(
-                onNavigateBack = { navController.popBackStack() }
+                onNavigateBack = { navController.popFrom(backStackEntry) }
             )
         }
         
@@ -686,11 +729,11 @@ fun NavGraph(
             arguments = listOf(
                 navArgument("expenseId") { type = NavType.LongType }
             )
-        ) { _ ->
+        ) { backStackEntry ->
             com.carlog.presentation.screens.expenses.ExpenseDetailScreen(
-                onNavigateBack = { navController.popBackStack() },
+                onNavigateBack = { navController.popFrom(backStackEntry) },
                 onNavigateToEdit = { cId, eId ->
-                    navController.navigate(Screen.AddExpense.createRoute(cId, eId))
+                    navController.navigateFrom(backStackEntry, Screen.AddExpense.createRoute(cId, eId))
                 }
             )
         }
@@ -705,12 +748,12 @@ fun NavGraph(
             val carId = backStackEntry.arguments?.getLong("carId") ?: return@composable
             com.carlog.presentation.screens.fines.FinesScreen(
                 carId = carId,
-                onNavigateBack = { navController.popBackStack() },
+                onNavigateBack = { navController.popFrom(backStackEntry) },
                 onNavigateToAddFine = { cId, fineId ->
-                    navController.navigate(Screen.AddFine.createRoute(cId, fineId))
+                    navController.navigateFrom(backStackEntry, Screen.AddFine.createRoute(cId, fineId))
                 },
                 onNavigateToAddTollPayment = { cId, paymentId ->
-                    navController.navigate(Screen.AddTollPayment.createRoute(cId, paymentId))
+                    navController.navigateFrom(backStackEntry, Screen.AddTollPayment.createRoute(cId, paymentId))
                 }
             )
         }
@@ -726,9 +769,9 @@ fun NavGraph(
                     defaultValue = null
                 }
             )
-        ) { _ ->
+        ) { backStackEntry ->
             com.carlog.presentation.screens.fines.AddFineScreen(
-                onNavigateBack = { navController.popBackStack() }
+                onNavigateBack = { navController.popFrom(backStackEntry) }
             )
         }
 
@@ -743,9 +786,9 @@ fun NavGraph(
                     defaultValue = null
                 }
             )
-        ) { _ ->
+        ) { backStackEntry ->
             com.carlog.presentation.screens.fines.AddTollPaymentScreen(
-                onNavigateBack = { navController.popBackStack() }
+                onNavigateBack = { navController.popFrom(backStackEntry) }
             )
         }
 
@@ -759,12 +802,12 @@ fun NavGraph(
             val carId = backStackEntry.arguments?.getLong("carId") ?: return@composable
             com.carlog.presentation.screens.documents.DocumentsScreen(
                 carId = carId,
-                onNavigateBack = { navController.popBackStack() },
+                onNavigateBack = { navController.popFrom(backStackEntry) },
                 onNavigateToDocumentDetail = { documentId ->
-                    navController.navigate(Screen.DocumentDetail.createRoute(carId, documentId))
+                    navController.navigateFrom(backStackEntry, Screen.DocumentDetail.createRoute(carId, documentId))
                 },
                 onNavigateToAddDocument = { cId, type ->
-                    navController.navigate(Screen.AddDocument.createRoute(cId, type = type))
+                    navController.navigateFrom(backStackEntry, Screen.AddDocument.createRoute(cId, type = type))
                 }
             )
         }
@@ -780,12 +823,12 @@ fun NavGraph(
             val carId = backStackEntry.arguments?.getLong("carId") ?: return@composable
             com.carlog.presentation.screens.documents.DocumentDetailScreen(
                 carId = carId,
-                onNavigateBack = { navController.popBackStack() },
+                onNavigateBack = { navController.popFrom(backStackEntry) },
                 onNavigateToEdit = { cId, dId ->
-                    navController.navigate(Screen.AddDocument.createRoute(cId, documentId = dId))
+                    navController.navigateFrom(backStackEntry, Screen.AddDocument.createRoute(cId, documentId = dId))
                 },
                 onNavigateToRenew = { cId, dId ->
-                    navController.navigate(Screen.AddDocument.createRoute(cId, renewFromId = dId))
+                    navController.navigateFrom(backStackEntry, Screen.AddDocument.createRoute(cId, renewFromId = dId))
                 }
             )
         }
@@ -811,9 +854,9 @@ fun NavGraph(
                     defaultValue = null
                 }
             )
-        ) { _ ->
+        ) { backStackEntry ->
             com.carlog.presentation.screens.documents.AddDocumentScreen(
-                onNavigateBack = { navController.popBackStack() }
+                onNavigateBack = { navController.popFrom(backStackEntry) }
             )
         }
     }

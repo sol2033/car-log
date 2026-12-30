@@ -2,9 +2,11 @@ package com.carlog.integration
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import com.carlog.R
+import com.carlog.util.withAppLocale
 
 /**
  * Единственная точка выдачи разрешения. Сама база другим приложениям не открыта.
@@ -15,6 +17,9 @@ import com.carlog.R
  */
 class LadogaConnectActivity : Activity() {
     private var dialog: AlertDialog? = null
+
+    /** Окно говорит на языке приложения, а не системы */
+    override fun attachBaseContext(newBase: Context) = super.attachBaseContext(newBase.withAppLocale())
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)

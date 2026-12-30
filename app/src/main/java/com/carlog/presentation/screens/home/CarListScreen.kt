@@ -1,5 +1,7 @@
 package com.carlog.presentation.screens.home
 
+import com.carlog.presentation.components.ListWithFabPadding
+import com.carlog.presentation.components.storedLabel
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -21,7 +23,10 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import coil.compose.AsyncImage
 import com.carlog.R
+import com.carlog.util.formatNumber
+import com.carlog.presentation.components.ActionErrorToast
 import com.carlog.domain.model.Car
+import com.carlog.presentation.components.text
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -33,6 +38,7 @@ fun CarListScreen(
     onInfoClick: () -> Unit,
     viewModel: CarListViewModel = hiltViewModel()
 ) {
+    ActionErrorToast(viewModel.actionErrors)
     val state by viewModel.state.collectAsState()
     
     Scaffold(
@@ -43,19 +49,19 @@ fun CarListScreen(
                     IconButton(onClick = onBackupClick) {
                         Icon(
                             imageVector = Icons.Default.Save,
-                            contentDescription = "Backup"
+                            contentDescription = stringResource(R.string.backup_screen_title)
                         )
                     }
                     IconButton(onClick = onInfoClick) {
                         Icon(
                             imageVector = Icons.Default.Info,
-                            contentDescription = "App Info"
+                            contentDescription = stringResource(R.string.app_info_title)
                         )
                     }
                     IconButton(onClick = onSettingsClick) {
                         Icon(
                             imageVector = Icons.Default.Settings,
-                            contentDescription = "Settings"
+                            contentDescription = stringResource(R.string.settings)
                         )
                     }
                 }
@@ -67,7 +73,7 @@ fun CarListScreen(
             ) {
                 Icon(
                     imageVector = Icons.Default.Add,
-                    contentDescription = "Add car"
+                    contentDescription = stringResource(R.string.add_car)
                 )
             }
         }
@@ -86,7 +92,7 @@ fun CarListScreen(
                 
                 state.error != null -> {
                     Text(
-                        text = "Error: ${state.error}",
+                        text = state.error?.text().orEmpty(),
                         color = MaterialTheme.colorScheme.error,
                         modifier = Modifier
                             .align(Alignment.Center)
@@ -105,7 +111,7 @@ fun CarListScreen(
                 else -> {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp),
+                        contentPadding = ListWithFabPadding,
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         items(
@@ -146,7 +152,7 @@ private fun EmptyState(
         Spacer(modifier = Modifier.height(16.dp))
         
         Text(
-            text = "У вас пока нет автомобилей",
+            text = stringResource(R.string.car_list_empty_title),
             style = MaterialTheme.typography.titleLarge,
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
             textAlign = TextAlign.Center
@@ -155,7 +161,7 @@ private fun EmptyState(
         Spacer(modifier = Modifier.height(8.dp))
         
         Text(
-            text = "Добавьте свой первый автомобиль, чтобы начать вести учёт",
+            text = stringResource(R.string.car_list_empty_subtitle),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
             textAlign = TextAlign.Center
@@ -196,7 +202,7 @@ private fun CarCard(
             if (car.mainPhotoPath != null) {
                 AsyncImage(
                     model = car.mainPhotoPath,
-                    contentDescription = "Фото ${car.brand} ${car.model}",
+                    contentDescription = stringResource(R.string.car_photo_label, "${car.brand} ${car.model}"),
                     modifier = Modifier
                         .width(120.dp)
                         .height(120.dp)
@@ -241,12 +247,12 @@ private fun CarCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Пробег:",
+                    text = stringResource(R.string.mileage),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                 )
                 Text(
-                    text = "${car.currentMileage} км",
+                    text = stringResource(R.string.value_km, formatNumber(car.currentMileage)),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -261,7 +267,7 @@ private fun CarCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Госномер:",
+                        text = stringResource(R.string.plate_colon),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                     )
@@ -280,7 +286,7 @@ private fun CarCard(
                 shape = MaterialTheme.shapes.small
             ) {
                 Text(
-                    text = car.fuelType,
+                    text = storedLabel(car.fuelType),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)

@@ -1,5 +1,7 @@
 package com.carlog.presentation.screens.statistics
 
+import com.carlog.util.formatCurrency
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -104,7 +106,11 @@ private fun MonthVsLastYearRow(item: MonthVsLastYear) {
                 item.current.label + " " + stringResource(R.string.stats_partial_mark),
                 formatCurrency(item.current.total)
             )
-            MetricRow(item.lastYear.label, formatCurrency(item.lastYear.total))
+            // Месяц покупки захвачен не с первого числа — сравнение с ним условное
+            MetricRow(
+                item.lastYear.label + if (item.lastYear.isPartial) " " + stringResource(R.string.stats_partial_mark) else "",
+                formatCurrency(item.lastYear.total)
+            )
             item.changePercent?.let { ChangeBadge(it) }
         }
     }
@@ -150,10 +156,15 @@ private fun PeriodRow(period: PeriodCost, maxTotal: Double) {
     }
 }
 
+/** Зелёный для снижения трат: на тёмном фоне тёмно-зелёный не читается */
+@Composable
+private fun savingColor(): Color =
+    if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) Color(0xFF81C784) else Color(0xFF2E7D32)
+
 /** Рост трат — красным, снижение — зелёным: для расходов меньше значит лучше */
 @Composable
 private fun ChangeBadge(percent: Float) {
-    val color = if (percent > 0) MaterialTheme.colorScheme.error else Color(0xFF2E7D32)
+    val color = if (percent > 0) MaterialTheme.colorScheme.error else savingColor()
     val sign = if (percent > 0) "+" else ""
     Text(
         text = sign + formatPercent(percent),
@@ -257,7 +268,7 @@ private fun SeasonRow(item: SeasonCost, maxAverage: Double, labels: StatisticsLa
                 Text(
                     text = stringResource(R.string.stats_seasonality_vs_average, (if (it > 0) "+" else "") + formatPercent(it)),
                     style = MaterialTheme.typography.labelMedium,
-                    color = if (it > 0) MaterialTheme.colorScheme.error else Color(0xFF2E7D32)
+                    color = if (it > 0) MaterialTheme.colorScheme.error else savingColor()
                 )
                 Spacer(Modifier.width(8.dp))
             }

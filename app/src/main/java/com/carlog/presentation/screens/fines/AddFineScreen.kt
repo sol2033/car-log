@@ -1,6 +1,9 @@
 package com.carlog.presentation.screens.fines
 
+import com.carlog.presentation.components.rememberExitGuard
+import com.carlog.presentation.components.storedLabel
 import com.carlog.util.PickerDates
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -17,11 +20,13 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.carlog.R
+import com.carlog.presentation.components.ErrorText
 import com.carlog.domain.model.FineViolationTypes
 import com.carlog.presentation.components.AttachmentsPicker
 import java.text.SimpleDateFormat
 import java.util.*
 import com.carlog.presentation.components.MoneyVisualTransformation
+import com.carlog.presentation.components.text
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -60,7 +65,10 @@ fun AddFineScreen(
         if (saveSuccess) onNavigateBack()
     }
 
+    val exit = rememberExitGuard(viewModel.edits, onNavigateBack)
+
     Scaffold(
+        modifier = exit.modifier,
         topBar = {
             TopAppBar(
                 title = {
@@ -71,7 +79,7 @@ fun AddFineScreen(
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
+                    IconButton(onClick = exit.leave) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
                     }
                 },
@@ -108,7 +116,7 @@ fun AddFineScreen(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 isError = amountError != null,
-                supportingText = amountError?.let { { Text(it) } }
+                supportingText = amountError?.let { { ErrorText(it) } }
             )
 
             // Тип нарушения
@@ -117,7 +125,7 @@ fun AddFineScreen(
                 onExpandedChange = { showTypeMenu = it }
             ) {
                 OutlinedTextField(
-                    value = violationType,
+                    value = storedLabel(violationType),
                     onValueChange = {},
                     readOnly = true,
                     label = { Text(stringResource(R.string.fine_violation_type)) },
@@ -134,7 +142,7 @@ fun AddFineScreen(
                 ) {
                     FineViolationTypes.ALL.forEach { type ->
                         DropdownMenuItem(
-                            text = { Text(type) },
+                            text = { Text(storedLabel(type)) },
                             onClick = {
                                 viewModel.updateViolationType(type)
                                 showTypeMenu = false
@@ -153,7 +161,7 @@ fun AddFineScreen(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     isError = customViolationError != null,
-                    supportingText = customViolationError?.let { { Text(it) } }
+                    supportingText = customViolationError?.let { { ErrorText(it) } }
                 )
             }
 
@@ -200,7 +208,9 @@ fun AddFineScreen(
 
             // Оплата
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { viewModel.updateIsPaid(!isPaid) },
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -236,9 +246,7 @@ fun AddFineScreen(
                     modifier = Modifier.fillMaxWidth(),
                     isError = paidAmountError != null,
                     supportingText = {
-                        Text(
-                            paidAmountError ?: stringResource(R.string.fine_paid_amount_hint)
-                        )
+                        ErrorText(paidAmountError, stringResource(R.string.fine_paid_amount_hint))
                     }
                 )
             }
@@ -308,7 +316,7 @@ fun AddFineScreen(
         AlertDialog(
             onDismissRequest = viewModel::dismissSaveError,
             title = { Text(stringResource(R.string.save_error_title)) },
-            text = { Text(message) },
+            text = { Text(message.text()) },
             confirmButton = {
                 TextButton(onClick = viewModel::dismissSaveError) {
                     Text(stringResource(R.string.ok))

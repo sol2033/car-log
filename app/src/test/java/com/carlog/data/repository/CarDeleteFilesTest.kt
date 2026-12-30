@@ -45,7 +45,9 @@ class CarDeleteFilesTest {
         mockk<ExpenseDao>(relaxed = true),
         mockk<CarDocumentDao>(relaxed = true),
         mockk<OilTopUpDao>(relaxed = true),
-        fineDao
+        fineDao,
+        mockk<com.carlog.data.local.dao.WheelDao>(relaxed = true),
+        ImmediateTransaction
     )
 
     private val car = Car(
@@ -77,5 +79,17 @@ class CarDeleteFilesTest {
         assertFalse("фото постановления удалено", photo.exists())
         assertFalse("PDF постановления удалён", pdf.exists())
         coVerify { carDao.deleteCar(car) }
+    }
+
+    /** Файлы чистятся после записи: сорвалось удаление — у оставшейся машины фото на месте */
+    @Test
+    fun `сбой удаления машины не удаляет её фото`() = runTest {
+        val photo = File.createTempFile("car_photo", ".jpg").apply { deleteOnExit() }
+        io.mockk.coEvery { carDao.deleteCar(any()) } throws IllegalStateException("database is locked")
+
+        val result = runCatching { repository.deleteCar(car.copy(photosPaths = listOf(photo.path))) }
+
+        assertTrue(result.isFailure)
+        assertTrue("фото не удалено, пока машина в базе", photo.exists())
     }
 }

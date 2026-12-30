@@ -1,5 +1,7 @@
 package com.carlog.presentation.screens.breakdowns
 
+import com.carlog.presentation.components.ActionErrorToast
+import com.carlog.presentation.components.storedLabel
 import com.carlog.presentation.components.consumablesRemovedNote
 import com.carlog.presentation.components.ConsumableDeleteDialog
 import androidx.compose.foundation.layout.*
@@ -18,10 +20,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import coil.compose.AsyncImage
+import androidx.compose.ui.text.style.TextOverflow
 import com.carlog.R
+import com.carlog.util.formatNumber
+import com.carlog.util.formatCurrency
 import com.carlog.domain.model.EventCostSplit
 import com.carlog.presentation.components.AttachmentsRow
 import com.carlog.domain.model.Breakdown
@@ -31,6 +37,7 @@ import com.carlog.presentation.components.quantityPriceText
 import com.carlog.domain.model.totalCost
 import java.text.SimpleDateFormat
 import java.util.*
+import com.carlog.presentation.components.text
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -41,6 +48,7 @@ fun BreakdownDetailScreen(
     onNavigateToEdit: (Long, Long) -> Unit,
     viewModel: BreakdownDetailViewModel = hiltViewModel()
 ) {
+    ActionErrorToast(viewModel.actionErrors)
     val uiState by viewModel.uiState.collectAsState()
     val showDeleteDialog by viewModel.showDeleteDialog.collectAsState()
     
@@ -49,7 +57,7 @@ fun BreakdownDetailScreen(
             TopAppBar(
                 title = {
                     when (val state = uiState) {
-                        is BreakdownDetailUiState.Success -> Text(state.breakdown.title)
+                        is BreakdownDetailUiState.Success -> Text(state.breakdown.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         else -> Text(stringResource(R.string.breakdown_screen_title))
                     }
                 },
@@ -104,7 +112,7 @@ fun BreakdownDetailScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = state.message,
+                        text = state.message.text(),
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.error
                     )
@@ -120,7 +128,9 @@ fun BreakdownDetailScreen(
             message = stringResource(R.string.delete_breakdown_dialog_message, breakdown.title),
             removedNote = consumablesRemovedNote(),
             loadPlan = { viewModel.deletePlan(breakdown) },
-            onDelete = { restore -> viewModel.deleteBreakdown(breakdown, restore) { onNavigateBack() } },
+            onDelete = { restore, parts ->
+                viewModel.deleteBreakdown(breakdown, restore, parts) { onNavigateBack() }
+            },
             onDismiss = { viewModel.dismissDeleteDialog() }
         )
     }
@@ -152,7 +162,7 @@ private fun BreakdownDetailContent(
                     modifier = Modifier.padding(16.dp)
                 ) {
                     Text(
-                        text = "Гарантийный ремонт",
+                        text = stringResource(R.string.warranty_repair_label),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onPrimaryContainer
@@ -170,18 +180,18 @@ private fun BreakdownDetailContent(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = "Основная информация",
+                    text = stringResource(R.string.basic_information),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary
                 )
                 
-                InfoRow(label = "Название", value = breakdown.title)
+                InfoRow(label = stringResource(R.string.name_label), value = breakdown.title)
                 
                 if (!breakdown.description.isNullOrBlank()) {
                     HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                     Text(
-                        text = "Описание",
+                        text = stringResource(R.string.report_col_description),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                     )
@@ -203,14 +213,14 @@ private fun BreakdownDetailContent(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = "Детали поломки",
+                    text = stringResource(R.string.breakdown_details),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary
                 )
                 
-                InfoRow(label = "Дата поломки", value = formatDate(breakdown.breakdownDate))
-                InfoRow(label = "Пробег при поломке", value = "${breakdown.breakdownMileage} км")
+                InfoRow(label = stringResource(R.string.event_detail_date), value = formatDate(breakdown.breakdownDate))
+                InfoRow(label = stringResource(R.string.event_detail_mileage), value = stringResource(R.string.value_km, formatNumber(breakdown.breakdownMileage)))
             }
         }
         
@@ -224,7 +234,7 @@ private fun BreakdownDetailContent(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        text = "Замененные запчасти",
+                        text = stringResource(R.string.replaced_parts),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
@@ -234,7 +244,7 @@ private fun BreakdownDetailContent(
                     // приходилось искать в модуле «Запчасти». Теперь позиции видны с количеством
                     if (parts.isEmpty()) {
                         Text(
-                            text = "Количество: ${breakdown.installedPartIds.size}",
+                            text = stringResource(R.string.quantity_value, breakdown.installedPartIds.size),
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -267,7 +277,7 @@ private fun BreakdownDetailContent(
 
                     consumables.forEach { consumable ->
                         InfoRow(
-                            label = consumable.customName ?: consumable.category,
+                            label = consumable.customName ?: storedLabel(consumable.category),
                             value = quantityPriceText(consumable.cost ?: 0.0, consumable.quantity)
                         )
                     }
@@ -295,7 +305,7 @@ private fun BreakdownDetailContent(
                     workItems.forEach { work ->
                         InfoRow(
                             label = work.name,
-                            value = "₽%.2f".format(work.cost)
+                            value = formatCurrency(work.cost)
                         )
                         if (!work.notes.isNullOrBlank()) {
                             Text(
@@ -310,7 +320,7 @@ private fun BreakdownDetailContent(
 
                     InfoRow(
                         label = stringResource(R.string.work_items_total),
-                        value = "₽%.2f".format(workItems.totalCost()),
+                        value = formatCurrency(workItems.totalCost()),
                         labelStyle = MaterialTheme.typography.titleSmall,
                         valueStyle = MaterialTheme.typography.titleSmall
                     )
@@ -327,7 +337,7 @@ private fun BreakdownDetailContent(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = "Стоимость",
+                    text = stringResource(R.string.cost_title),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary
@@ -339,31 +349,32 @@ private fun BreakdownDetailContent(
                 if (costSplit.scheduledService != 0.0) {
                     InfoRow(
                         label = stringResource(R.string.event_cost_consumables),
-                        value = "₽%.2f".format(costSplit.scheduledService)
+                        value = formatCurrency(costSplit.scheduledService)
                     )
                 }
                 if (costSplit.repair != 0.0) {
                     InfoRow(
                         label = stringResource(R.string.event_cost_repair_parts),
-                        value = "₽%.2f".format(costSplit.repair)
+                        value = formatCurrency(costSplit.repair)
                     )
                 }
                 if (costSplit.modification != 0.0) {
                     InfoRow(
                         label = stringResource(R.string.event_cost_modification_parts),
-                        value = "₽%.2f".format(costSplit.modification)
+                        value = formatCurrency(costSplit.modification)
                     )
                 }
                 InfoRow(
                     label = stringResource(R.string.event_cost_works),
-                    value = "₽%.2f".format(breakdown.serviceCost ?: 0.0)
+                    value = if (breakdown.isWarrantyRepair) stringResource(R.string.warranty_repair_value)
+                    else formatCurrency(breakdown.serviceCost ?: 0.0)
                 )
                 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                 
                 InfoRow(
-                    label = "Общая стоимость",
-                    value = "₽%.2f".format(breakdown.totalCost),
+                    label = stringResource(R.string.total_cost),
+                    value = formatCurrency(breakdown.totalCost),
                     labelStyle = MaterialTheme.typography.titleSmall,
                     valueStyle = MaterialTheme.typography.titleMedium
                 )
@@ -383,7 +394,7 @@ private fun BreakdownDetailContent(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        text = "Информация о сервисе",
+                        text = stringResource(R.string.service_info_title),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSecondaryContainer
@@ -391,7 +402,7 @@ private fun BreakdownDetailContent(
                     
                     breakdown.serviceName?.let {
                         InfoRow(
-                            label = "Название",
+                            label = stringResource(R.string.name_label),
                             value = it,
                             labelColor = MaterialTheme.colorScheme.onSecondaryContainer,
                             valueColor = MaterialTheme.colorScheme.onSecondaryContainer
@@ -399,7 +410,7 @@ private fun BreakdownDetailContent(
                     }
                     breakdown.serviceAddress?.let {
                         InfoRow(
-                            label = "Адрес",
+                            label = stringResource(R.string.address_label),
                             value = it,
                             labelColor = MaterialTheme.colorScheme.onSecondaryContainer,
                             valueColor = MaterialTheme.colorScheme.onSecondaryContainer
@@ -439,7 +450,7 @@ private fun BreakdownDetailContent(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Заметки",
+                        text = stringResource(R.string.notes),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
@@ -455,7 +466,7 @@ private fun BreakdownDetailContent(
 }
 
 @Composable
-private fun InfoRow(
+internal fun InfoRow(
     label: String,
     value: String,
     labelColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
@@ -463,21 +474,29 @@ private fun InfoRow(
     labelStyle: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.bodyMedium,
     valueStyle: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.bodyMedium
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(
-            text = label,
-            style = labelStyle,
-            color = labelColor
-        )
-        Text(
-            text = value,
-            style = valueStyle,
-            color = valueColor,
-            fontWeight = FontWeight.SemiBold
-        )
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        // Длинной бывает и подпись (название запчасти), и значение (название события).
+        // Без ограничений первая занимала всю строку, и цене не оставалось места
+        val valueMaxWidth = maxWidth * 0.6f
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = label,
+                style = labelStyle,
+                color = labelColor,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = value,
+                style = valueStyle,
+                color = valueColor,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.End,
+                modifier = Modifier.widthIn(max = valueMaxWidth)
+            )
+        }
     }
 }
 

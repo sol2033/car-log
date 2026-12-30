@@ -1,5 +1,6 @@
 package com.carlog.presentation.screens.fines
 
+import com.carlog.presentation.components.rememberExitGuard
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -16,10 +17,12 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.carlog.R
+import com.carlog.presentation.components.ErrorText
 import com.carlog.presentation.components.NameSuggestionChips
 import java.text.SimpleDateFormat
 import java.util.*
 import com.carlog.presentation.components.MoneyVisualTransformation
+import com.carlog.presentation.components.text
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -45,7 +48,10 @@ fun AddTollPaymentScreen(
         if (saveSuccess) onNavigateBack()
     }
 
+    val exit = rememberExitGuard(viewModel.edits, onNavigateBack)
+
     Scaffold(
+        modifier = exit.modifier,
         topBar = {
             TopAppBar(
                 title = {
@@ -56,7 +62,7 @@ fun AddTollPaymentScreen(
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
+                    IconButton(onClick = exit.leave) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
                     }
                 },
@@ -91,7 +97,7 @@ fun AddTollPaymentScreen(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 isError = amountError != null,
-                supportingText = amountError?.let { { Text(it) } }
+                supportingText = amountError?.let { { ErrorText(it) } }
             )
 
             Column {
@@ -148,7 +154,7 @@ fun AddTollPaymentScreen(
         AlertDialog(
             onDismissRequest = viewModel::dismissSaveError,
             title = { Text(stringResource(R.string.save_error_title)) },
-            text = { Text(message) },
+            text = { Text(message.text()) },
             confirmButton = {
                 TextButton(onClick = viewModel::dismissSaveError) {
                     Text(stringResource(R.string.ok))

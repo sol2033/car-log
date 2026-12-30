@@ -51,7 +51,7 @@ data class CarDocument(
     val isActive: Boolean = true,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
-) {
+) : java.io.Serializable {
     /** Отображаемое название документа */
     val displayName: String
         get() = if (type == DocumentTypes.OTHER && !customName.isNullOrBlank()) customName else type

@@ -1,5 +1,7 @@
 package com.carlog.data.backup
 
+import androidx.work.WorkInfo
+import androidx.work.ExistingWorkPolicy
 import java.util.concurrent.TimeUnit
 
 /**
@@ -33,10 +35,26 @@ object BackupCatchUpPolicy {
     ): Boolean {
         if (!autoBackupEnabled || !isConnected) return false
         // Нечего сохранять: с момента последней копии данные не трогали
-        if (lastDataChange <= lastBackup) return false
+        if (lastDataChange == 0L || !hasUnsavedChanges(lastDataChange, lastBackup, now)) return false
         // Свежую правку доверяем обычному автобэкапу — он уже запланирован
         return now - lastDataChange >= minAgeMs
     }
+
+    /**
+     * Есть ли что сохранять автокопии, дошедшей до запуска. Ручная копия могла уйти, пока та
+     * ждала: такая же вторая вытеснила бы с Диска одну из трёх полезных.
+     *
+     * Копия «из будущего» — значит, часы телефона спешили, когда она делалась. Её дате верить
+     * нельзя: до неё все правки считались бы сохранёнными, и автокопии молча пропускались.
+     */
+    fun hasUnsavedChanges(lastDataChange: Long, lastBackup: Long, now: Long): Boolean =
+        lastBackup == 0L || lastBackup > now || lastDataChange > lastBackup
+
+    /**
+     * Дата последней копии в момент правки. Копия «из будущего» старше любой новой правки, и дата
+     * опускается под неё: иначе часы, догнав прежнее показание, объявляли бы правку сохранённой.
+     */
+    fun lastBackupOnChange(lastBackup: Long, now: Long): Long = if (lastBackup >= now) now - 1 else lastBackup
 
     /**
      * Что записать как «последняя копия» после успешного бэкапа: момент снимка базы,
@@ -47,6 +65,26 @@ object BackupCatchUpPolicy {
      */
     fun savedUpTo(snapshotTakenAt: Long, completedAt: Long): Long =
         snapshotTakenAt.takeIf { it > 0 } ?: completedAt
+}
+
+/** Как поставить автокопию, глядя на то, что уже стоит в очереди */
+object BackupQueuePolicy {
+
+    /** Копия не удалась и ждёт повтора */
+    fun isRetrying(works: List<WorkInfo>): Boolean =
+        works.any { it.state == WorkInfo.State.ENQUEUED && it.runAttemptCount > 0 }
+
+    /**
+     * @param states состояния задач автокопии
+     * @return null — ставить не нужно: за идущей заливкой уже ждёт копия, она начнётся позже
+     * этой правки и захватит её. Раньше каждая правка за время долгой заливки пристраивала
+     * в хвост ещё одну, и на Диск уезжала пачка одинаковых копий
+     */
+    fun next(states: List<WorkInfo.State>): ExistingWorkPolicy? = when {
+        WorkInfo.State.RUNNING !in states -> ExistingWorkPolicy.REPLACE
+        states.any { it == WorkInfo.State.BLOCKED || it == WorkInfo.State.ENQUEUED } -> null
+        else -> ExistingWorkPolicy.APPEND_OR_REPLACE
+    }
 }
 
 /**

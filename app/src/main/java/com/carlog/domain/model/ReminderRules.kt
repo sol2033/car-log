@@ -24,7 +24,11 @@ object ReminderRules {
     const val DOCUMENT_SECOND_NOTICE_DAYS = 7
     const val CONSUMABLE_NOTICE_DAYS = 14
 
-    enum class Kind { DOCUMENT, CONSUMABLE, FINE_DISCOUNT }
+    /** Сезонная смена: за неделю и в саму дату; дальше двух недель уже не напоминаем */
+    const val TIRE_SEASON_NOTICE_DAYS = 7
+    const val TIRE_SEASON_LATE_DAYS = 14
+
+    enum class Kind { DOCUMENT, CONSUMABLE, FINE_DISCOUNT, TIRE_SEASON }
 
     /** Этап напоминания: чем дальше, тем срочнее. DUE — срок наступил или прошёл */
     enum class Stage { EARLY, SOON, DUE }
@@ -70,7 +74,8 @@ object ReminderRules {
 
     /** Только интервал в днях: интервал по пробегу без свежего одометра не напомнить */
     fun forConsumable(consumable: Consumable, today: LocalDate): Reminder? {
-        if (!consumable.isActive) return null
+        // Убранную категорию больше не меняют: напоминать о ней нечего
+        if (!consumable.isActive || consumable.category in ConsumableCategories.MOVED) return null
         val intervalDays = consumable.replacementIntervalDays?.takeIf { it > 0 } ?: return null
         val due = DateUtils.toLocalDate(consumable.installationDate).plusDays(intervalDays.toLong())
         val daysLeft = ChronoUnit.DAYS.between(today, due).toInt()
@@ -88,6 +93,29 @@ object ReminderRules {
             daysLeft = daysLeft,
             dueDate = due
         )
+    }
+
+    /** Шины с интервалом в днях: резина стареет и в гараже, поэтому срок — от покупки */
+    fun forTire(item: WheelItem, today: LocalDate): Reminder? {
+        if (item.kind != WheelKind.TIRE || item.retiredDate != null) return null
+        val entry = WheelRules.asCostEntry(item).copy(isActive = true, replacementIntervalDays = item.replacementIntervalDays)
+        return forConsumable(entry, today)?.let {
+            it.copy(key = "tire:${item.id}:${it.dueDate}:${it.stage}", title = WheelRules.title(item) ?: it.title)
+        }
+    }
+
+    /** Пора переобуться: нужный комплект есть, а на машине стоит другой сезон */
+    fun forTireSeason(carId: Long, wheels: WheelData, dates: TireSeasonDates, today: LocalDate): Reminder? {
+        val mounted = WheelRules.mountedSet(wheels)?.season ?: return null
+        if (mounted == WheelSeason.ALL_SEASON || mounted == WheelSeason.UNKNOWN) return null
+        val target = if (mounted == WheelSeason.SUMMER) WheelSeason.WINTER else WheelSeason.SUMMER
+        if (WheelRules.activeSets(wheels).none { it.season == target }) return null
+        val day = if (target == WheelSeason.SUMMER) dates.summer else dates.winter
+        val (due, daysLeft) = (today.year - 1..today.year + 1).map { day.atYear(it) }
+            .map { it to ChronoUnit.DAYS.between(today, it).toInt() }
+            .firstOrNull { it.second in -TIRE_SEASON_LATE_DAYS..TIRE_SEASON_NOTICE_DAYS } ?: return null
+        val stage = if (daysLeft <= 0) Stage.DUE else Stage.SOON
+        return Reminder("season:$carId:$due:$stage", carId, Kind.TIRE_SEASON, target.name, stage, daysLeft, due)
     }
 
     /**
@@ -135,8 +163,13 @@ object ReminderRules {
      */
     data class Plan(val toShow: List<Reminder>, val keysToKeep: Set<String>)
 
-    fun plan(current: List<Reminder>, alreadySent: Set<String>): Plan {
-        val toShow = current.filter { it.key !in alreadySent }
+    /**
+     * @param unread ключи из уведомления, которое ещё висит непрочитанным. Новое его заменяет,
+     * поэтому эти сроки повторяем вместе с новыми — иначе они пропадали бы непрочитанными
+     */
+    fun plan(current: List<Reminder>, alreadySent: Set<String>, unread: Set<String> = emptySet()): Plan {
+        val hasNew = current.any { it.key !in alreadySent }
+        val toShow = if (hasNew) current.filter { it.key !in alreadySent || it.key in unread } else emptyList()
         val livePrefixes = current.map { it.itemPrefix }.toSet()
         val keep = alreadySent.filterTo(mutableSetOf()) { it.substringBeforeLast(':') in livePrefixes }
         keep += current.map { it.key }

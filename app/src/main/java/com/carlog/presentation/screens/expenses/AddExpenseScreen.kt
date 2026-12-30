@@ -1,5 +1,7 @@
 package com.carlog.presentation.screens.expenses
 
+import com.carlog.presentation.components.rememberExitGuard
+import com.carlog.presentation.components.storedLabel
 import com.carlog.util.PickerDates
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -17,11 +19,17 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.carlog.R
+import com.carlog.presentation.components.ErrorText
+import com.carlog.util.formatCurrency
+import com.carlog.presentation.util.LocalCurrency
+import com.carlog.util.moneyLabel
+import com.carlog.presentation.components.MovedExpenseNote
 import com.carlog.presentation.components.NameSuggestionChips
 import com.carlog.domain.model.ExpenseCategories
 import java.text.SimpleDateFormat
 import java.util.*
 import com.carlog.presentation.components.MoneyVisualTransformation
+import com.carlog.presentation.components.text
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -46,7 +54,7 @@ fun AddExpenseScreen(
     val notes by viewModel.notes.collectAsState()
     val saveSuccess by viewModel.saveSuccess.collectAsState()
     
-    val title = if (viewModel.isEditMode) "Редактировать расход" else "Добавить расход"
+    val title = if (viewModel.isEditMode) stringResource(R.string.edit_expense) else stringResource(R.string.add_expense)
     
     var showDatePicker by remember { mutableStateOf(false) }
     var showCategoryMenu by remember { mutableStateOf(false) }
@@ -57,12 +65,15 @@ fun AddExpenseScreen(
         }
     }
     
+    val exit = rememberExitGuard(viewModel.edits, onNavigateBack)
+
     Scaffold(
+        modifier = exit.modifier,
         topBar = {
             TopAppBar(
                 title = { Text(title) },
                 navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
+                    IconButton(onClick = exit.leave) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
                     }
                 },
@@ -96,12 +107,12 @@ fun AddExpenseScreen(
                 ) {
                     Column {
                         Text(
-                            text = "Дата *",
+                            text = stringResource(R.string.event_form_date),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = SimpleDateFormat("dd MMMM yyyy", Locale("ru")).format(Date(date)),
+                            text = SimpleDateFormat("dd MMMM yyyy", Locale.getDefault()).format(Date(date)),
                             style = MaterialTheme.typography.bodyLarge
                         )
                     }
@@ -122,19 +133,19 @@ fun AddExpenseScreen(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 isError = mileageError != null,
-                supportingText = mileageError?.let { { Text(it) } }
+                supportingText = mileageError?.let { { ErrorText(it) } }
             )
             
             // Название
             OutlinedTextField(
                 value = expenseTitle,
                 onValueChange = { viewModel.updateTitle(it) },
-                label = { Text("Название *") },
+                label = { Text(stringResource(R.string.event_part_name)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 isError = titleError != null,
-                supportingText = titleError?.let { { Text(it) } },
-                placeholder = { Text("Например: Мойка кузова") }
+                supportingText = titleError?.let { { ErrorText(it) } },
+                placeholder = { Text(stringResource(R.string.expense_title_example)) }
             )
             
             // Категория
@@ -143,7 +154,7 @@ fun AddExpenseScreen(
                 onExpandedChange = { showCategoryMenu = it }
             ) {
                 OutlinedTextField(
-                    value = category,
+                    value = storedLabel(category),
                     onValueChange = {},
                     readOnly = true,
                     label = { Text(stringResource(R.string.expense_category)) },
@@ -154,7 +165,7 @@ fun AddExpenseScreen(
                         .fillMaxWidth()
                         .menuAnchor(),
                     isError = categoryError != null,
-                    supportingText = categoryError?.let { { Text(it) } }
+                    supportingText = categoryError?.let { { ErrorText(it) } }
                 )
                 
                 ExposedDropdownMenu(
@@ -163,7 +174,7 @@ fun AddExpenseScreen(
                 ) {
                     ExpenseCategories.ALL.forEach { cat ->
                         DropdownMenuItem(
-                            text = { Text(cat) },
+                            text = { Text(storedLabel(cat)) },
                             onClick = {
                                 viewModel.updateCategory(cat)
                                 showCategoryMenu = false
@@ -176,26 +187,28 @@ fun AddExpenseScreen(
                 }
             }
             
+            MovedExpenseNote(category)
+            
             // Стоимость
             OutlinedTextField(
                 value = cost,
                 onValueChange = { viewModel.updateCost(it) },
-                label = { Text(stringResource(R.string.expense_cost)) },
+                label = { Text(moneyLabel(R.string.expense_cost)) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 visualTransformation = MoneyVisualTransformation,
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 isError = costError != null,
-                supportingText = costError?.let { { Text(it) } },
+                supportingText = costError?.let { { ErrorText(it) } },
                 trailingIcon = {
-                    Text("₽", style = MaterialTheme.typography.bodyLarge)
+                    Text(LocalCurrency.current.symbol, style = MaterialTheme.typography.bodyLarge)
                 }
             )
             
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
             
             Text(
-                text = "Информация о сервисе (опционально)",
+                text = stringResource(R.string.service_info_optional),
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.primary
             )
@@ -293,7 +306,7 @@ fun AddExpenseScreen(
         AlertDialog(
             onDismissRequest = viewModel::dismissSaveError,
             title = { Text(stringResource(R.string.save_error_title)) },
-            text = { Text(message) },
+            text = { Text(message.text()) },
             confirmButton = {
                 TextButton(onClick = viewModel::dismissSaveError) {
                     Text(stringResource(R.string.ok))

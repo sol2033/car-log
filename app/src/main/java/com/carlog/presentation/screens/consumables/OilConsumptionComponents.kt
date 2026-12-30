@@ -1,6 +1,10 @@
 package com.carlog.presentation.screens.consumables
 
+import androidx.annotation.StringRes
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import com.carlog.util.PickerDates
+import com.carlog.util.moneyInputError
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
@@ -12,6 +16,8 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -19,6 +25,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.carlog.R
+import com.carlog.presentation.components.ConfirmDeleteDialog
+import com.carlog.presentation.components.EntryDialogProperties
+import com.carlog.util.formatCurrency
+import com.carlog.presentation.util.LocalCurrency
+import com.carlog.util.moneyLabel
+import com.carlog.util.formatNumber
 import com.carlog.domain.model.OilVolumeUnit
 import com.carlog.presentation.util.LocalOilVolumeUnit
 import com.carlog.domain.model.BreakdownFormRules
@@ -35,6 +47,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import com.carlog.presentation.components.MoneyVisualTransformation
+import com.carlog.util.UiText
+import com.carlog.presentation.components.text
 
 // === Падение уровня к замене ===
 
@@ -58,7 +72,8 @@ class OilLevelDropDraft(initialMl: Int?, initialFraction: Double?, car: Car) {
     var dipstickVolumeText by mutableStateOf("")
     var dipstickUnknown by mutableStateOf(false)
 
-    var error by mutableStateOf<String?>(null)
+    @get:StringRes
+    var error by mutableStateOf<Int?>(null)
 
     /** Ответ для сохранения или null, если в полях ошибка (её текст — в [error]) */
     fun toInput(): OilLevelDropInput? {
@@ -69,7 +84,7 @@ class OilLevelDropDraft(initialMl: Int?, initialFraction: Double?, car: Car) {
             OilLevelDropMode.MILLILITERS -> {
                 val ml = mlText.toMileageOrNull()
                 if (ml == null || ml <= 0) {
-                    error = "Введите целое число мл"
+                    error = R.string.oil_error_ml
                     null
                 } else OilLevelDropInput(ml = ml, fraction = null)
             }
@@ -77,7 +92,7 @@ class OilLevelDropDraft(initialMl: Int?, initialFraction: Double?, car: Car) {
                 if (needsDipstickVolume && !dipstickUnknown &&
                     CarFormRules.volumeError(dipstickVolumeText, required = true) != null
                 ) {
-                    error = "Укажите объём между MIN и MAX или выберите «Не знаю»"
+                    error = R.string.oil_error_dipstick
                     null
                 } else OilLevelDropInput(ml = null, fraction = fraction)
             }
@@ -94,7 +109,22 @@ class OilLevelDropDraft(initialMl: Int?, initialFraction: Double?, car: Car) {
 
 @Composable
 fun rememberOilLevelDropDraft(initialMl: Int?, initialFraction: Double?, car: Car) =
-    remember(initialMl, initialFraction, car.oilDipstickVolume) {
+    rememberSaveable(
+        initialMl, initialFraction, car.oilDipstickVolume,
+        // Поворот стирал ответ об уровне
+        saver = listSaver(
+            save = { listOf(it.mode.name, it.mlText, it.fraction, it.dipstickVolumeText, it.dipstickUnknown) },
+            restore = { saved ->
+                OilLevelDropDraft(initialMl, initialFraction, car).apply {
+                    mode = OilLevelDropMode.valueOf(saved[0] as String)
+                    mlText = saved[1] as String
+                    fraction = saved[2] as Double
+                    dipstickVolumeText = saved[3] as String
+                    dipstickUnknown = saved[4] as Boolean
+                }
+            }
+        )
+    ) {
         OilLevelDropDraft(initialMl, initialFraction, car)
     }
 
@@ -168,7 +198,7 @@ fun OilLevelDropSection(draft: OilLevelDropDraft, car: Car) {
         }
 
         draft.error?.let {
-            Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            Text(stringResource(it), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -215,7 +245,9 @@ fun OilLevelDropDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.oil_level_drop_title)) },
-        text = { OilLevelDropSection(draft, car) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) { OilLevelDropSection(draft, car) }
+        },
         confirmButton = {
             TextButton(onClick = {
                 draft.toInput()?.let { onConfirm(it, draft.dipstickVolumeToSave()) }
@@ -230,18 +262,19 @@ fun OilLevelDropDialog(
 /** Исправить объём MIN–MAX в любой момент: пересчитаются все интервалы, указанные по щупу */
 @Composable
 fun DipstickVolumeDialog(car: Car, onDismiss: () -> Unit, onSave: (Double, Boolean) -> Unit) {
-    var text by remember {
+    var text by rememberSaveable {
         mutableStateOf(
             car.oilDipstickVolume?.takeIf { !car.oilDipstickVolumeIsGuess }?.let(::formatVolume) ?: ""
         )
     }
-    var unknown by remember { mutableStateOf(car.oilDipstickVolumeIsGuess) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var unknown by rememberSaveable { mutableStateOf(car.oilDipstickVolumeIsGuess) }
+    var error by remember { mutableStateOf<UiText?>(null) }
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = EntryDialogProperties,
         title = { Text(stringResource(R.string.oil_dipstick_volume_title)) },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 DipstickVolumeFields(text, { text = it; error = null }, unknown, { unknown = it; error = null })
                 if (unknown) {
                     Text(
@@ -250,7 +283,7 @@ fun DipstickVolumeDialog(car: Car, onDismiss: () -> Unit, onSave: (Double, Boole
                         color = MaterialTheme.colorScheme.error
                     )
                 }
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                error?.let { Text(it.text(), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             }
         },
         confirmButton = {
@@ -277,26 +310,30 @@ fun OilTopUpDialog(
     onDismiss: () -> Unit,
     onSave: (date: Long, mileage: Int, volume: Double, cost: Double?) -> Unit
 ) {
-    var date by remember { mutableStateOf(existing?.date ?: System.currentTimeMillis()) }
-    var mileage by remember { mutableStateOf((existing?.mileage ?: defaultMileage).toString()) }
+    var date by rememberSaveable { mutableStateOf(existing?.date ?: System.currentTimeMillis()) }
+    var mileage by rememberSaveable { mutableStateOf((existing?.mileage ?: defaultMileage).toString()) }
     // Ввод — в единице из настроек (л или мл), в базу уходят литры: формулы о единице не знают
     val unit = LocalOilVolumeUnit.current
-    var volume by remember { mutableStateOf(existing?.volume?.let(unit::inputText) ?: "") }
-    var cost by remember { mutableStateOf(existing?.cost?.let(::formatVolume) ?: "") }
-    var mileageError by remember { mutableStateOf<String?>(null) }
-    var volumeError by remember { mutableStateOf<String?>(null) }
-    var costError by remember { mutableStateOf<String?>(null) }
-    var showDatePicker by remember { mutableStateOf(false) }
+    var volume by rememberSaveable { mutableStateOf(existing?.volume?.let(unit::inputText) ?: "") }
+    var cost by rememberSaveable { mutableStateOf(existing?.cost?.let(::formatVolume) ?: "") }
+    var mileageError by remember { mutableStateOf<UiText?>(null) }
+    var volumeError by remember { mutableStateOf<UiText?>(null) }
+    var costError by remember { mutableStateOf<UiText?>(null) }
+    var showDatePicker by rememberSaveable { mutableStateOf(false) }
     // Диалог закрывается не мгновенно: второй тап по «Сохранить» успевал записать второй долив
     var saved by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = EntryDialogProperties,
         title = {
             Text(stringResource(if (existing == null) R.string.oil_top_up_add_title else R.string.oil_top_up_edit_title))
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 OutlinedCard(onClick = { showDatePicker = true }, modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(12.dp),
@@ -312,7 +349,7 @@ fun OilTopUpDialog(
                     onValueChange = { mileage = it; mileageError = null },
                     label = { Text(stringResource(R.string.mileage_km)) },
                     isError = mileageError != null,
-                    supportingText = mileageError?.let { { Text(it) } },
+                    supportingText = mileageError?.let { { Text(it.text()) } },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -322,7 +359,7 @@ fun OilTopUpDialog(
                     onValueChange = { volume = it; volumeError = null },
                     label = { Text(stringResource(R.string.oil_top_up_volume_label, oilUnitSymbol(unit))) },
                     isError = volumeError != null,
-                    supportingText = volumeError?.let { { Text(it) } },
+                    supportingText = volumeError?.let { { Text(it.text()) } },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -330,9 +367,9 @@ fun OilTopUpDialog(
                 OutlinedTextField(
                     value = cost,
                     onValueChange = { cost = it; costError = null },
-                    label = { Text(stringResource(R.string.oil_top_up_cost_label)) },
+                    label = { Text(moneyLabel(R.string.oil_top_up_cost_label)) },
                     isError = costError != null,
-                    supportingText = costError?.let { { Text(it) } },
+                    supportingText = costError?.let { { Text(it.text()) } },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     visualTransformation = MoneyVisualTransformation,
                     singleLine = true,
@@ -346,7 +383,7 @@ fun OilTopUpDialog(
                 mileageError = BreakdownFormRules.mileageError(mileage)
                 volumeError = CarFormRules.volumeError(volume, required = true)
                 // Стоимость необязательна, но введённый мусор молча не теряем
-                costError = CarFormRules.volumeError(cost, required = false)
+                costError = moneyInputError(cost)
                 if (mileageError == null && volumeError == null && costError == null) {
                     saved = true
                     onSave(date, mileage.toMileageOrNull()!!, unit.parseToLiters(volume)!!, cost.toDecimalOrNull())
@@ -378,6 +415,7 @@ fun OilTopUpDialog(
 @Composable
 fun OilConsumptionCard(
     interval: OilInterval,
+    unassignedTopUps: List<OilTopUp>,
     overallPer1000Km: Double?,
     overallIsApproximate: Boolean,
     car: Car,
@@ -449,45 +487,18 @@ fun OilConsumptionCard(
 
             if (interval.topUps.isNotEmpty()) {
                 HorizontalDivider()
-                interval.topUps.sortedByDescending { it.mileage }.forEach { topUp ->
-                    key(topUp.id) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clickable { onEditTopUp(topUp) },
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                oilVolumeText(topUp.volume),
-                                fontWeight = FontWeight.Medium
-                            )
-                            Text(
-                                "${formatDate(topUp.date)} · ${topUp.mileage} км" +
-                                    (topUp.cost?.let { " · ${formatVolume(it)} ₽" } ?: ""),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        var confirmDelete by remember { mutableStateOf(false) }
-                        IconButton(onClick = { confirmDelete = true }) {
-                            Icon(Icons.Default.Delete, stringResource(R.string.delete), tint = MaterialTheme.colorScheme.error)
-                        }
-                        if (confirmDelete) {
-                            AlertDialog(
-                                onDismissRequest = { confirmDelete = false },
-                                title = { Text(stringResource(R.string.oil_top_up_delete_title)) },
-                                confirmButton = {
-                                    TextButton(onClick = { confirmDelete = false; onDeleteTopUp(topUp) }) {
-                                        Text(stringResource(R.string.delete))
-                                    }
-                                },
-                                dismissButton = {
-                                    TextButton(onClick = { confirmDelete = false }) { Text(stringResource(R.string.cancel)) }
-                                }
-                            )
-                        }
-                    }
-                    }
-                }
+                TopUpRows(interval.topUps, onEditTopUp, onDeleteTopUp)
+            }
+
+            if (unassignedTopUps.isNotEmpty()) {
+                HorizontalDivider()
+                Text(stringResource(R.string.oil_top_ups_unassigned_title), fontWeight = FontWeight.Medium)
+                Text(
+                    stringResource(R.string.oil_top_ups_unassigned_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                TopUpRows(unassignedTopUps, onEditTopUp, onDeleteTopUp)
             }
 
             if (!interval.isCompleted) {
@@ -495,6 +506,43 @@ fun OilConsumptionCard(
                     Icon(Icons.Default.Add, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
                     Text(stringResource(R.string.oil_top_up_action))
+                }
+            }
+        }
+    }
+}
+
+/** Список доливов: нажатие — правка, корзина — удаление с вопросом */
+@Composable
+private fun TopUpRows(topUps: List<OilTopUp>, onEditTopUp: (OilTopUp) -> Unit, onDeleteTopUp: (OilTopUp) -> Unit) {
+    topUps.sortedByDescending { it.mileage }.forEach { topUp ->
+        key(topUp.id) {
+            Row(
+                modifier = Modifier.fillMaxWidth().clickable { onEditTopUp(topUp) },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        oilVolumeText(topUp.volume),
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        "${formatDate(topUp.date)} · " + stringResource(R.string.value_km, formatNumber(topUp.mileage)) +
+                            (topUp.cost?.let { " · ${formatCurrency(it)}" } ?: ""),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                var confirmDelete by remember { mutableStateOf(false) }
+                IconButton(onClick = { confirmDelete = true }) {
+                    Icon(Icons.Default.Delete, stringResource(R.string.delete), tint = MaterialTheme.colorScheme.error)
+                }
+                if (confirmDelete) {
+                    ConfirmDeleteDialog(
+                        title = stringResource(R.string.oil_top_up_delete_title),
+                        onConfirm = { onDeleteTopUp(topUp) },
+                        onDismiss = { confirmDelete = false }
+                    )
                 }
             }
         }
@@ -536,11 +584,12 @@ fun oilUnitSymbol(unit: OilVolumeUnit = LocalOilVolumeUnit.current): String = st
     if (unit == OilVolumeUnit.LITERS) R.string.oil_unit_l else R.string.oil_unit_ml
 )
 
+@Composable
 fun fractionLabel(value: Double): String = when (value) {
     0.25 -> "¼"
     0.5 -> "½"
     0.75 -> "¾"
-    1.0 -> "до MIN"
+    1.0 -> stringResource(R.string.dipstick_to_min)
     else -> DecimalFormat("0.##").format(value)
 }
 

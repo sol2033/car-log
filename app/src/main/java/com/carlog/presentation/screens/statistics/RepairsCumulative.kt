@@ -55,9 +55,11 @@ object RepairsCumulative {
     ): CumulativeChart {
         val english = locale.language == "en"
         val labels = StatisticsLabels(locale)
-        val counted = entries.filter {
-            countsIn(it.category, settings.repairsScope) && !it.date.isBefore(ownershipStart) && !it.date.isAfter(today)
-        }
+        val counted = entries
+            .filter { countsIn(it.category, settings.repairsScope) && !it.date.isAfter(today) }
+            // Работы до покупки (осмотр, срочный ремонт перед сделкой) — в точку покупки: графика
+            // раньше неё нет, а без них итог расходился с суммой ремонтов
+            .map { if (it.date.isBefore(ownershipStart)) it.copy(date = ownershipStart) else it }
         val price = purchasePrice?.takeIf { it > 0.0 && it.isFinite() }
         val percentUnavailable = settings.repairsUnit == RepairsChartUnit.PERCENT_OF_PRICE && price == null
         val unit = if (percentUnavailable) RepairsChartUnit.MONEY else settings.repairsUnit

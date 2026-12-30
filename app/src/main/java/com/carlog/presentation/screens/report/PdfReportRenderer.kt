@@ -37,6 +37,10 @@ class PdfReportRenderer(private val pageLabel: (Int, Int) -> String) {
         return pages
     }
 
+    /** На какой странице закончился каждый блок — раскладка без рисования, для тестов */
+    internal fun blockPages(document: ReportDocument): List<Int> =
+        Pass(document, pdf = null, totalPages = 0).also { it.run() }.blockPages
+
     private inner class Pass(
         private val document: ReportDocument,
         private val pdf: PdfDocument?,
@@ -44,6 +48,7 @@ class PdfReportRenderer(private val pageLabel: (Int, Int) -> String) {
     ) {
         private var page: PdfDocument.Page? = null
         private var pageNumber = 0
+        val blockPages = mutableListOf<Int>()
         private var y = 0f
 
         private val canvas: Canvas? get() = page?.canvas
@@ -54,16 +59,17 @@ class PdfReportRenderer(private val pageLabel: (Int, Int) -> String) {
             y += 4f
             drawText(document.subtitle, mutedPaint, MARGIN, CONTENT_WIDTH)
             y += 16f
-            document.blocks.forEach { block ->
+            document.blocks.forEachIndexed { index, block ->
                 when (block) {
-                    is ReportBlock.SectionTitle -> sectionTitle(block.text)
-                    is ReportBlock.Subtitle -> subtitle(block.text)
+                    is ReportBlock.SectionTitle -> sectionTitle(block.text, neededAfter(index))
+                    is ReportBlock.Subtitle -> subtitle(block.text, neededAfter(index))
                     is ReportBlock.KeyValues -> keyValues(block.rows)
                     is ReportBlock.Table -> table(block)
                     is ReportBlock.Pie -> pie(block)
                     is ReportBlock.Bars -> bars(block)
                     is ReportBlock.Note -> note(block.text)
                 }
+                blockPages += pageNumber
             }
             finishPage()
             return pageNumber
@@ -95,23 +101,42 @@ class PdfReportRenderer(private val pageLabel: (Int, Int) -> String) {
             if (y + height > BOTTOM && y > MARGIN) newPage()
         }
 
+        /**
+         * Сколько места нужно под заголовком блока [index], чтобы рядом с ним осталось его
+         * содержимое: график — целиком, у таблицы — шапка и первая строка. Раньше запас был один
+         * на всё, и график уезжал на следующую страницу, а его заголовок оставался внизу прежней.
+         */
+        private fun neededAfter(index: Int): Float {
+            val needed = when (val next = document.blocks.getOrNull(index + 1)) {
+                null -> 0f
+                is ReportBlock.SectionTitle -> measure(next.text, sectionPaint) + neededAfter(index + 1)
+                is ReportBlock.Subtitle -> 4f + measure(next.text, subtitlePaint) + 4f + neededAfter(index + 1)
+                is ReportBlock.KeyValues -> 0f
+                is ReportBlock.Table -> tableStart(next)
+                is ReportBlock.Pie -> charts.pie(null, next, MARGIN, 0f, CONTENT_WIDTH) + 8f
+                is ReportBlock.Bars -> charts.barsHeight() + 10f
+                is ReportBlock.Note -> measure(next.text, notePaint)
+            }
+            return max(needed, ORPHAN_GUARD)
+        }
+
         // endregion
 
         // region блоки
 
-        private fun sectionTitle(text: String) {
+        private fun sectionTitle(text: String, following: Float) {
             y += 10f
-            // Заголовок без единой строки содержимого под ним внизу страницы — висячий
-            ensureSpace(measure(text, sectionPaint) + ORPHAN_GUARD)
+            // Заголовок без содержимого под ним внизу страницы — висячий
+            ensureSpace(measure(text, sectionPaint) + 11f + following)
             drawText(text, sectionPaint, MARGIN, CONTENT_WIDTH)
             y += 3f
             canvas?.drawLine(MARGIN, y, PAGE_WIDTH - MARGIN, y, accentLinePaint)
             y += 8f
         }
 
-        private fun subtitle(text: String) {
+        private fun subtitle(text: String, following: Float) {
             y += 4f
-            ensureSpace(measure(text, subtitlePaint) + ORPHAN_GUARD)
+            ensureSpace(measure(text, subtitlePaint) + 4f + following)
             drawText(text, subtitlePaint, MARGIN, CONTENT_WIDTH)
             y += 4f
         }
@@ -137,20 +162,44 @@ class PdfReportRenderer(private val pageLabel: (Int, Int) -> String) {
             y += 6f
         }
 
-        private fun table(table: ReportBlock.Table) {
+        private fun columnWidths(table: ReportBlock.Table): List<Float> {
             val totalWeight = table.weights.sum()
-            val widths = table.weights.map { CONTENT_WIDTH * it / totalWeight }
+            return table.weights.map { CONTENT_WIDTH * it / totalWeight }
+        }
+
+        private fun rowLayouts(
+            table: ReportBlock.Table,
+            widths: List<Float>,
+            cells: List<String>,
+            paint: TextPaint
+        ): List<StaticLayout> = cells.mapIndexed { i, text ->
+            val alignment = if (i in table.alignEnd) Layout.Alignment.ALIGN_OPPOSITE else Layout.Alignment.ALIGN_NORMAL
+            ReportPaints.layout(text, paint, widths[i] - 2 * CELL_PADDING, alignment)
+        }
+
+        private fun heightOf(layouts: List<StaticLayout>): Float =
+            (layouts.maxOfOrNull { it.height } ?: 0).toFloat() + 2 * CELL_PADDING
+
+        /**
+         * Сколько места нужно началу таблицы: шапка и первая строка порознь смысла не имеют.
+         * Одно число для самой таблицы и для заголовка над ней — иначе они расходятся по страницам.
+         */
+        private fun tableStart(table: ReportBlock.Table): Float {
+            val widths = columnWidths(table)
+            val first = table.rows.firstOrNull()?.let { heightOf(rowLayouts(table, widths, it, tablePaint)) } ?: 0f
+            val total = if (table.rows.size == 1) footerHeight(table, widths) else 0f
+            return heightOf(rowLayouts(table, widths, table.headers, tableHeaderPaint)) + max(first + total, ORPHAN_GUARD)
+        }
+
+        private fun footerHeight(table: ReportBlock.Table, widths: List<Float>): Float =
+            table.footer?.let { heightOf(rowLayouts(table, widths, it, tableHeaderPaint)) } ?: 0f
+
+        private fun table(table: ReportBlock.Table) {
+            val widths = columnWidths(table)
 
             // Раскладка ячеек строится один раз и для измерения, и для рисования: раньше
             // каждая ячейка раскладывалась дважды, а журнал заправок — это тысячи ячеек
-            fun rowLayouts(cells: List<String>, paint: TextPaint): List<StaticLayout> =
-                cells.mapIndexed { i, text ->
-                    val alignment = if (i in table.alignEnd) Layout.Alignment.ALIGN_OPPOSITE else Layout.Alignment.ALIGN_NORMAL
-                    ReportPaints.layout(text, paint, widths[i] - 2 * CELL_PADDING, alignment)
-                }
-
-            fun heightOf(layouts: List<StaticLayout>): Float =
-                (layouts.maxOfOrNull { it.height } ?: 0).toFloat() + 2 * CELL_PADDING
+            fun rowLayouts(cells: List<String>, paint: TextPaint) = rowLayouts(table, widths, cells, paint)
 
             fun drawRow(layouts: List<StaticLayout>, height: Float, background: Paint?) {
                 background?.let { canvas?.drawRect(MARGIN, y, PAGE_WIDTH - MARGIN, y + height, it) }
@@ -165,12 +214,14 @@ class PdfReportRenderer(private val pageLabel: (Int, Int) -> String) {
             val header = rowLayouts(table.headers, tableHeaderPaint)
             val headerHeight = heightOf(header)
 
-            ensureSpace(headerHeight + ORPHAN_GUARD)
+            ensureSpace(tableStart(table))
             drawRow(header, headerHeight, headerBackground)
             table.rows.forEachIndexed { index, row ->
                 val cells = rowLayouts(row, tablePaint)
                 val height = heightOf(cells)
-                if (y + height > BOTTOM) {
+                // Последняя строка — вместе с итогом: иначе «Итого» уезжало на новую страницу одно
+                val below = if (index == table.rows.lastIndex) footerHeight(table, widths) else 0f
+                if (y + height + below > BOTTOM) {
                     newPage()
                     drawRow(header, headerHeight, headerBackground)
                 }

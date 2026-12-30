@@ -34,10 +34,17 @@ class MigrationTest {
     )
 
     private fun insertCar(db: androidx.sqlite.db.SupportSQLiteDatabase, id: Long) {
-        db.execSQL(
-            "INSERT INTO cars (id, brand, model, fuelType, hasGasEquipment, currentMileage, createdAt, updatedAt) " +
-                "VALUES ($id, 'Lada', 'Vesta', 'Бензин', 0, 100000, 0, 0)"
+        val filled = linkedMapOf(
+            "id" to "$id", "brand" to "'Lada'", "model" to "'Vesta'", "fuelType" to "'Бензин'", "currentMileage" to "100000"
         )
+        // База создаётся по схеме версии, а в ней у обязательных столбцов новых версий нет значения по умолчанию
+        db.query("PRAGMA table_info(cars)").use { c ->
+            while (c.moveToNext()) {
+                val name = c.getString(c.getColumnIndexOrThrow("name"))
+                if (c.getInt(c.getColumnIndexOrThrow("notnull")) == 1) filled.putIfAbsent(name, "0")
+            }
+        }
+        db.execSQL("INSERT INTO cars (${filled.keys.joinToString()}) VALUES (${filled.values.joinToString()})")
     }
 
     private fun insertBreakdown(
@@ -160,10 +167,12 @@ class MigrationTest {
         maintenanceType: String? = "REPAIR"
     ) {
         val type = maintenanceType?.let { "'$it'" } ?: "NULL"
+        // Столбец появился в v22, в схеме он обязателен
+        val visible = if (db.version >= 22) "showInPartsList, " to "1, " else "" to ""
         db.execSQL(
-            "INSERT INTO parts (id, carId, name, installDate, installMileage, installationType, " +
+            "INSERT INTO parts (${visible.first}id, carId, name, installDate, installMileage, installationType, " +
                 "price, isBroken, maintenanceType, createdAt, updatedAt) " +
-                "VALUES ($id, 1, 'Деталь $id', $date, $mileage, '$installationType', $price, 0, $type, 0, 0)"
+                "VALUES (${visible.second}$id, 1, 'Деталь $id', $date, $mileage, '$installationType', $price, 0, $type, 0, 0)"
         )
     }
 
@@ -719,6 +728,98 @@ class MigrationTest {
         db.query("SELECT COUNT(*) FROM car_valuations").use {
             it.moveToFirst()
             assertEquals("оценки удалены вместе с машиной", 0, it.getInt(0))
+        }
+    }
+
+    /**
+     * 31 → 32 (после 1.5.0): «полный бак» вернулся. Отметки 1.4.0–1.5.0 — значение по умолчанию
+     * (true у всех), им верить нельзя: сбрасываются, остальные поля заправки не трогаются.
+     */
+    @Test
+    fun migrate31To32_отметкиПолногоБакаСброшены() {
+        helper.createDatabase(testDb, 31).apply {
+            insertCar(this, 1)
+            execSQL(
+                "INSERT INTO refuelings (id, carId, date, mileage, liters, fuelType, isFullTank, " +
+                    "isConsumptionResetPoint, fuelDistanceKm, createdAt, updatedAt) " +
+                    "VALUES (1, 1, 0, 90000, 40.0, 'АИ-95', 1, 1, 350, 0, 0)"
+            )
+            close()
+        }
+
+        val db = helper.runMigrationsAndValidate(testDb, 32, true, MIGRATION_31_32)
+
+        db.query("SELECT isFullTank, liters, isConsumptionResetPoint, fuelDistanceKm FROM refuelings WHERE id = 1").use {
+            it.moveToFirst()
+            assertEquals("отметка полного бака сброшена", 0, it.getInt(0))
+            assertEquals(40.0, it.getDouble(1), 0.001)
+            assertEquals("точка отсчёта на месте", 1, it.getInt(2))
+            assertEquals(350, it.getInt(3))
+        }
+    }
+
+    /** 32 → 33: колёса, присадки и AdBlue; «Трансмиссионное масло» слито с «Масло/жидкость КПП» */
+    @Test
+    fun migrate32To33_колёсаИОбъединениеМаслаКпп() {
+        helper.createDatabase(testDb, 32).apply {
+            execSQL(
+                "INSERT INTO cars (id, brand, model, fuelType, hasGasEquipment, currentMileage, createdAt, updatedAt, " +
+                    "fuelResetPending, oilDipstickVolumeIsGuess) VALUES (1, 'Lada', 'Niva', 'Бензин', 0, 100000, 0, 0, 0, 0)"
+            )
+            listOf(Triple(1, "Трансмиссионное масло", 40000), Triple(2, "Масло/жидкость КПП", 90000)).forEach { (id, category, km) ->
+                execSQL(
+                    "INSERT INTO consumables (id, carId, category, installationMileage, installationDate, isInstalledAtService, " +
+                        "isActive, quantity, createdAt, updatedAt) VALUES ($id, 1, '$category', $km, $km, 0, 1, 1, 0, 0)"
+                )
+            }
+            close()
+        }
+
+        val db = helper.runMigrationsAndValidate(testDb, 33, true, MIGRATION_32_33)
+
+        db.query("SELECT category, isActive, replacementMileage FROM consumables ORDER BY id").use {
+            it.moveToFirst()
+            assertEquals("Масло/жидкость КПП", it.getString(0))
+            assertEquals("старое заменено новым", 0, it.getInt(1))
+            assertEquals(90000, it.getInt(2))
+            it.moveToNext()
+            assertEquals(1, it.getInt(1))
+        }
+    }
+
+    /** 33 → 34: действующие «Шины» — комплект на машине, цена остаётся в расходнике */
+    @Test
+    fun migrate33To34_шиныСтановятсяКомплектом() {
+        helper.createDatabase(testDb, 33).apply {
+            execSQL(
+                "INSERT INTO cars (id, brand, model, fuelType, hasGasEquipment, currentMileage, createdAt, updatedAt, " +
+                    "fuelResetPending, oilDipstickVolumeIsGuess) VALUES (1, 'Lada', 'Niva', 'Бензин', 0, 100000, 0, 0, 0, 0)"
+            )
+            execSQL(
+                "INSERT INTO consumables (id, carId, category, installationMileage, installationDate, cost, isInstalledAtService, " +
+                    "isActive, quantity, createdAt, updatedAt) VALUES (5, 1, 'Шины', 50000, 1000, 40000.0, 0, 1, 1, 0, 0)"
+            )
+            close()
+        }
+
+        val db = helper.runMigrationsAndValidate(testDb, 34, true, MIGRATION_33_34)
+
+        db.query(
+            "SELECT s.season, i.cost, i.sourceConsumableId, u.fromMileage, u.toMileage FROM wheel_items i " +
+                "JOIN wheel_sets s ON s.id = i.setId JOIN wheel_usages u ON u.itemId = i.id"
+        ).use {
+            assertEquals(1, it.count)
+            it.moveToFirst()
+            assertEquals("UNKNOWN", it.getString(0))
+            assertTrue(it.isNull(1))
+            assertEquals(5, it.getInt(2))
+            assertEquals(50000, it.getInt(3))
+            assertTrue(it.isNull(4))
+        }
+        db.query("SELECT isActive, cost FROM consumables WHERE id = 5").use {
+            it.moveToFirst()
+            assertEquals(0, it.getInt(0))
+            assertEquals(40000.0, it.getDouble(1), 0.001)
         }
     }
 }

@@ -1,5 +1,7 @@
 package com.carlog.presentation.screens.consumables
 
+import com.carlog.util.UiText
+import com.carlog.R
 import androidx.lifecycle.SavedStateHandle
 import com.carlog.data.backup.DataChangeNotifier
 import com.carlog.data.preferences.AppPreferences
@@ -79,6 +81,7 @@ class ReplaceSameConsumableTest {
     fun `новый расходник после замены — отдельный, без привязки к старому ТО`() = runTest(dispatcher) {
         val vm = ConsumableDetailViewModel(
             consumableRepository, carRepository, oilTopUpRepository, appPreferences, dataChangeNotifier,
+            com.carlog.data.repository.ImmediateTransaction,
             SavedStateHandle(mapOf("consumableId" to 20L, "carId" to 1L))
         )
         advanceUntilIdle()
@@ -116,6 +119,7 @@ class ReplaceSameConsumableTest {
 
     private fun viewModel() = ConsumableDetailViewModel(
         consumableRepository, carRepository, oilTopUpRepository, appPreferences, dataChangeNotifier,
+            com.carlog.data.repository.ImmediateTransaction,
         SavedStateHandle(mapOf("consumableId" to 20L, "carId" to 1L))
     )
 
@@ -181,7 +185,7 @@ class ReplaceSameConsumableTest {
         vm.saveTopUp(existing = null, date = 1_000, mileage = 100_000, volume = 0.5, cost = null)
         advanceUntilIdle()
 
-        assertEquals("диск полон", vm.actionError.value)
+        assertEquals(UiText(R.string.error_save_failed), vm.actionError.value)
         assertTrue(vm.uiState.value is ConsumableDetailUiState.Success)
     }
 }

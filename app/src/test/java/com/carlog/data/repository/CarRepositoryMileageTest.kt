@@ -10,6 +10,7 @@ import com.carlog.data.local.dao.ExpenseDao
 import com.carlog.data.local.dao.OilTopUpDao
 import com.carlog.data.local.dao.PartDao
 import com.carlog.data.local.dao.RefuelingDao
+import com.carlog.data.local.dao.WheelDao
 import com.carlog.domain.model.Car
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -38,7 +39,9 @@ class CarRepositoryMileageTest {
         mockk<ExpenseDao>(relaxed = true),
         mockk<CarDocumentDao>(relaxed = true),
         oilTopUpDao,
-        mockk<FineDao>(relaxed = true)
+        mockk<FineDao>(relaxed = true),
+        mockk<WheelDao>(relaxed = true),
+        ImmediateTransaction
     )
 
     private val car = Car(
@@ -107,7 +110,9 @@ class CarRepositoryMileageTest {
     fun `удаление последней записи не обнуляет пробег`() = runTest {
         val bare = CarRepository(
             carDao, nullDaos.breakdown, nullDaos.refueling, nullDaos.consumable, nullDaos.part,
-            nullDaos.accident, nullDaos.expense, mockk(relaxed = true), nullDaos.oil, mockk(relaxed = true)
+            nullDaos.accident, nullDaos.expense, mockk(relaxed = true), nullDaos.oil, mockk(relaxed = true),
+            mockk<WheelDao>(relaxed = true) { coEvery { getMaxMileage(any()) } returns null },
+            ImmediateTransaction
         )
         coEvery { carDao.getCarByIdOnce(1) } returns car.copy(currentMileage = 120_000)
 

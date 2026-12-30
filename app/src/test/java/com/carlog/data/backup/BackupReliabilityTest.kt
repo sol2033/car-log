@@ -1,5 +1,7 @@
 package com.carlog.data.backup
 
+import androidx.work.WorkInfo
+import androidx.work.ExistingWorkPolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -192,6 +194,15 @@ class BackupManifestTest {
 
 class BackupMediaDiffTest {
 
+    /** Фото, добавленное, пока шла заливка, обязано попасть в ту же копию */
+    @Test
+    fun `в докачку попадает только появившееся за время заливки`() {
+        val before = mapOf("photos/a.jpg" to 1, "photos/b.jpg" to 2)
+        val now = mapOf("photos/a.jpg" to 1, "photos/c.jpg" to 3)
+
+        assertEquals(mapOf("photos/c.jpg" to 3), BackupMediaDiff.addedSince(before, now))
+    }
+
     @Test
     fun `повторно заливаются только новые файлы`() {
         val local = listOf("IMG_a.jpg", "IMG_b.jpg", "IMG_c.jpg")
@@ -211,11 +222,29 @@ class BackupMediaDiffTest {
 
     @Test
     fun `сироты считаются по всем сохраняемым копиям, а не по последней`() {
-        val remote = setOf("IMG_old.jpg", "IMG_new.jpg", "IMG_gone.jpg")
+        val remote = listOf("IMG_old.jpg", "IMG_new.jpg", "IMG_gone.jpg").map { RemoteMedia(it, 1) }
         // IMG_old ещё нужен позавчерашней копии, хотя из приложения фото уже удалили
         val referenced = setOf("IMG_new.jpg", "IMG_old.jpg")
 
-        assertEquals(listOf("IMG_gone.jpg"), BackupMediaDiff.orphans(remote, referenced))
+        assertEquals(listOf("IMG_gone.jpg"), BackupMediaDiff.orphans(remote, referenced, now = 1_000, minAgeMs = 100))
+    }
+
+    /** BUG-079: второй телефон заливает фото раньше описи — по ней они выглядели осиротевшими */
+    @Test
+    fun `свежие фото и фото с неизвестным временем уборка не трогает`() {
+        val remote = listOf(RemoteMedia("old", 900), RemoteMedia("fresh", 901), RemoteMedia("unknown", 0))
+        assertEquals(listOf("old"), BackupMediaDiff.orphans(remote, emptySet(), now = 1_000, minAgeMs = 100))
+    }
+
+    /** BUG-080: снимок ещё не виден в листинге, а его фото уже нужны */
+    @Test
+    fun `фото текущей копии нужны, даже если других копий не видно`() {
+        val current = BackupManifest(listOf("photos/IMG_1.jpg"))
+        assertEquals(setOf("IMG_1.jpg"), BackupMediaDiff.referenced(current, emptyList()))
+        assertEquals(
+            setOf("IMG_1.jpg", "DOC_2.pdf"),
+            BackupMediaDiff.referenced(current, listOf(BackupManifest(listOf("documents/DOC_2.pdf"))))
+        )
     }
 }
 
@@ -463,5 +492,52 @@ class BatteryOptimizationHintPolicyTest {
                 dismissed = true
             )
         )
+    }
+
+    /** BUG-064 */
+    @Test
+    fun `подсказку про батарею вызывают только сбои фоновой связи`() {
+        fun failures(type: BackupErrorType, trigger: BackupTrigger) = BackupEventLog.consecutiveFailures(
+            List(2) { BackupLogEntry(0, trigger, BackupOutcome.FAILURE, type, 0, 0, 0) }
+        )
+        assertEquals(2, failures(BackupErrorType.NO_NETWORK, BackupTrigger.AUTO))
+        assertEquals(0, failures(BackupErrorType.QUOTA_EXCEEDED, BackupTrigger.AUTO))
+        assertEquals(0, failures(BackupErrorType.UNAUTHORIZED, BackupTrigger.AUTO))
+        assertEquals(0, failures(BackupErrorType.TIMEOUT, BackupTrigger.MANUAL))
+    }
+
+    /** BUG-058 */
+    @Test
+    fun `причина ручного сбоя видна до следующей копии или нового входа`() {
+        fun manual(outcome: BackupOutcome) =
+            BackupLogEntry(100, BackupTrigger.MANUAL, outcome, BackupErrorType.QUOTA_EXCEEDED, 0, 0, 0)
+        val failed = listOf(manual(BackupOutcome.FAILURE))
+
+        assertEquals(BackupErrorType.QUOTA_EXCEEDED, BackupEventLog.manualFailure(failed, since = 50))
+        assertNull("вошли заново", BackupEventLog.manualFailure(failed, since = 200))
+        assertNull(BackupEventLog.manualFailure(listOf(manual(BackupOutcome.SUCCESS)) + failed, since = 0))
+        assertNull(BackupEventLog.manualFailure(emptyList(), since = 0))
+    }
+
+    /** BUG-063 */
+    @Test
+    fun `нехватка места на телефоне — не отсутствие интернета`() {
+        val full = IOException("write failed", IOException("ENOSPC (No space left on device)"))
+        assertEquals(BackupErrorType.DEVICE_FULL, BackupErrorClassifier.classify(full))
+        assertEquals(
+            BackupErrorType.DEVICE_FULL,
+            BackupErrorClassifier.classify(BackupNetworkException(BackupPhase.DOWNLOAD, "host", full))
+        )
+        assertFalse(BackupErrorType.DEVICE_FULL.isTransient)
+    }
+
+    /** BUG-061 */
+    @Test
+    fun `за идущей заливкой ждёт только одна копия`() {
+        fun next(vararg states: WorkInfo.State) = BackupQueuePolicy.next(states.toList())
+        assertEquals(ExistingWorkPolicy.REPLACE, next())
+        assertEquals(ExistingWorkPolicy.REPLACE, next(WorkInfo.State.ENQUEUED))
+        assertEquals(ExistingWorkPolicy.APPEND_OR_REPLACE, next(WorkInfo.State.RUNNING))
+        assertNull(next(WorkInfo.State.RUNNING, WorkInfo.State.BLOCKED))
     }
 }

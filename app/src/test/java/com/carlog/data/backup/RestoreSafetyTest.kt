@@ -144,4 +144,25 @@ class RestoreSafetyTest {
         }
         assertEquals(listOf("Live"), runBlocking { live.carDao().getAllCarsOnce() }.map { it.brand })
     }
+
+    private fun leftovers() = context.getDatabasePath(CarLogDatabase.DATABASE_NAME).parentFile!!
+        .listFiles().orEmpty().filter { it.name.endsWith(".new") }
+
+    /** Регрессия BUG-015: копия писалась прямо поверх базы — обрыв оставлял обрезанный файл */
+    @Test
+    fun `сбой копирования не трогает и не закрывает рабочую базу`() {
+        assertEquals(true, runCatching { safety.replaceDatabase(File(context.cacheDir, "нет такого.db")) }.isFailure)
+
+        assertEquals(false, safety.needsRestart)
+        assertEquals(listOf("Live"), runBlocking { live.carDao().getAllCarsOnce() }.map { it.brand })
+        assertEquals(emptyList<File>(), leftovers())
+    }
+
+    @Test
+    fun `после подмены нужен перезапуск, временных файлов нет`() {
+        assertEquals(false, safety.needsRestart)
+        safety.replaceDatabase(backupWith("Swapped"))
+        assertEquals(true, safety.needsRestart)
+        assertEquals(emptyList<File>(), leftovers())
+    }
 }

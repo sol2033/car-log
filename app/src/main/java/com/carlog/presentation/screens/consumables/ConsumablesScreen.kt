@@ -1,7 +1,13 @@
 package com.carlog.presentation.screens.consumables
 
+import androidx.compose.ui.text.style.TextOverflow
+import com.carlog.util.formatCurrency
+import com.carlog.presentation.components.ActionErrorToast
+import com.carlog.presentation.components.ListWithFabPadding
+import com.carlog.presentation.components.storedLabel
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
@@ -13,6 +19,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -23,8 +30,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.carlog.R
+import com.carlog.util.formatNumber
+import com.carlog.presentation.components.OnResume
 import com.carlog.domain.model.ConsumableCategories
 import com.carlog.util.ConsumableStatus
+import com.carlog.presentation.components.text
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -35,12 +45,15 @@ fun ConsumablesScreen(
     onNavigateToAddConsumable: (Long, String?) -> Unit,
     onNavigateToHistory: (Long) -> Unit,
     onNavigateToSettings: (Long) -> Unit,
+    wheelsTile: @Composable () -> Unit = {},
     viewModel: ConsumablesViewModel = hiltViewModel()
 ) {
+    ActionErrorToast(viewModel.actionErrors)
+    OnResume { viewModel.refreshToday() }
     val uiState by viewModel.uiState.collectAsState()
     val showFirstLaunchDialog by viewModel.showFirstLaunchDialog.collectAsState()
     var selectedTab by remember { mutableStateOf(0) }
-    var showTopUpDialog by remember { mutableStateOf(false) }
+    var showTopUpDialog by rememberSaveable { mutableStateOf(false) }
     
     // Показать диалог настроек при первом запуске
     if (showFirstLaunchDialog) {
@@ -94,6 +107,11 @@ fun ConsumablesScreen(
                 )
             }
             
+            // Колёса — отдельным разделом: у них комплекты и сезоны, а не «заменил — забыл». В списке
+            // плитка прокручивается с ним: с просьбой о сезоне она занимала половину экрана
+            val inGrid = (uiState as? ConsumablesUiState.Success)?.activeConsumables?.isNotEmpty() == true
+            if (selectedTab == 0 && !inGrid) Box(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp)) { wheelsTile() }
+            
             when (val state = uiState) {
                 is ConsumablesUiState.Loading -> {
                     Box(
@@ -114,7 +132,8 @@ fun ConsumablesScreen(
                             consumables = state.activeConsumables,
                             onConsumableClick = onNavigateToConsumableDetail,
                             onAddConsumable = onNavigateToAddConsumable,
-                            onAddTopUp = { showTopUpDialog = true }
+                            onAddTopUp = { showTopUpDialog = true },
+                            header = { if (selectedTab == 0) wheelsTile() }
                         )
                         if (showTopUpDialog) {
                             OilTopUpDialog(
@@ -135,7 +154,7 @@ fun ConsumablesScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = state.message,
+                            text = state.message.text(),
                             color = MaterialTheme.colorScheme.error
                         )
                     }
@@ -151,14 +170,16 @@ fun ActiveConsumablesGrid(
     consumables: List<ConsumableWithStatus>,
     onConsumableClick: (Long) -> Unit,
     onAddConsumable: (Long, String?) -> Unit,
-    onAddTopUp: () -> Unit
+    onAddTopUp: () -> Unit,
+    header: @Composable () -> Unit = {}
 ) {
     LazyVerticalGrid(
         columns = GridCells.Fixed(2),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = ListWithFabPadding,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item(span = { GridItemSpan(maxLineSpan) }) { header() }
         items(consumables, key = { it.category }) { consumableWithStatus ->
             ConsumableCard(
                 consumableWithStatus = consumableWithStatus,
@@ -188,7 +209,8 @@ fun ConsumableCard(
     val isDarkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     
     // Если расходник не добавлен - синяя карточка
-    val cardColor = if (consumable == null) {
+    val isMoved = consumableWithStatus.category in ConsumableCategories.MOVED
+    val cardColor = if (isMoved) movedCategoryColor() else if (consumable == null) {
         if (isDarkTheme) Color(0xFF1E3A5F) else Color(0xFFBBDEFB) // Темно-синий / Светло-синий
     } else {
         when (statusInfo?.status) {
@@ -204,11 +226,12 @@ fun ConsumableCard(
         colors = CardDefaults.elevatedCardColors(containerColor = cardColor),
         modifier = Modifier
             .fillMaxWidth()
-            .height(140.dp)
     ) {
         Column(
+            // Не меньше, а не ровно: с крупным шрифтом строка остатка обрезалась
             modifier = Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
+                .heightIn(min = 140.dp)
                 .padding(12.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
@@ -217,14 +240,15 @@ fun ConsumableCard(
             // учёте расхода; у текущего (незаменённого) масла интервал не завершён
             val canTopUp = consumableWithStatus.oil?.isCompleted == false
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
-                    text = consumableWithStatus.category,
+                    text = storedLabel(consumableWithStatus.category),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Start,
                     modifier = Modifier.weight(1f)
                 )
@@ -248,7 +272,8 @@ fun ConsumableCard(
                         Text(
                             text = it,
                             style = MaterialTheme.typography.bodySmall,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     
@@ -264,11 +289,12 @@ fun ConsumableCard(
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1
+                            // В одну строку расход обрезался: «Долито 0,5 л ·»
+                            maxLines = 2
                         )
                     } else consumable.cost?.let {
                         Text(
-                            text = "$it ₽",
+                            text = formatCurrency(it),
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.primary
@@ -276,13 +302,15 @@ fun ConsumableCard(
                     }
                     
                     Text(
-                        text = "${consumable.installationMileage} км",
+                        text = stringResource(R.string.value_km, formatNumber(consumable.installationMileage)),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     
+                    MovedCategoryText(consumableWithStatus.category)
+                    
                     // Показываем сколько осталось или превышение
-                    statusInfo?.let { info ->
+                    statusInfo?.takeIf { !isMoved }?.let { info ->
                         val mileageRemaining = info.remainingMileage
                         val daysRemaining = info.remainingDays
                         
@@ -295,25 +323,27 @@ fun ConsumableCard(
                             mileageExceeded && daysExceeded -> {
                                 stringResource(
                                     R.string.interval_and_date_exceeded,
-                                    "${-mileageRemaining!!} км",
-                                    "${-daysRemaining!!} дн"
+                                    stringResource(R.string.value_km, formatNumber(-mileageRemaining!!)),
+                                    stringResource(R.string.value_days, -daysRemaining!!)
                                 )
                             }
                             // Только пробег превышен
                             mileageExceeded -> {
-                                stringResource(R.string.interval_exceeded_mileage, "${-mileageRemaining!!} км")
+                                stringResource(R.string.interval_exceeded_mileage, stringResource(R.string.value_km, formatNumber(-mileageRemaining!!)))
                             }
                             // Только дата превышена
                             daysExceeded -> {
-                                stringResource(R.string.date_exceeded, "${-daysRemaining!!} дн")
+                                stringResource(R.string.date_exceeded, stringResource(R.string.value_days, -daysRemaining!!))
                             }
+                            // Срок подошёл: сколько осталось по пробегу, уже не важно
+                            daysRemaining == 0 -> stringResource(R.string.consumable_due_today)
                             // Ничего не превышено - показываем остаток
                             else -> {
                                 val parts = mutableListOf<String>()
-                                mileageRemaining?.let { if (it >= 0) parts.add("$it км") }
-                                daysRemaining?.let { if (it >= 0) parts.add("$it дн") }
+                                mileageRemaining?.let { if (it >= 0) parts.add(stringResource(R.string.value_km, formatNumber(it))) }
+                                daysRemaining?.let { if (it >= 0) parts.add(stringResource(R.string.value_days, it)) }
                                 if (parts.isNotEmpty()) {
-                                    stringResource(R.string.remaining_mileage_or_days, parts.joinToString(" или "))
+                                    stringResource(R.string.remaining_mileage_or_days, parts.joinToString(stringResource(R.string.or_separator)))
                                 } else null
                             }
                         }
@@ -403,27 +433,14 @@ fun FirstLaunchDialog(
                     fontWeight = FontWeight.Bold
                 )
                 
-                ConsumableCategories.ADDITIONAL_CATEGORIES.forEach { category ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Checkbox(
-                            checked = state.selectedCategories.contains(category),
-                            onCheckedChange = { viewModel.toggleCategory(category) }
-                        )
-                        Text(
-                            text = category,
-                            modifier = Modifier.padding(start = 8.dp)
-                        )
-                    }
-                }
+                // До загрузки машины список полный: лишние строки мелькали, а отметка в этот миг терялась
+                if (!state.isLoading) AdditionalCategories(state, viewModel::toggleCategory)
             }
         },
         confirmButton = {
             Button(
                 onClick = { viewModel.saveSettings() },
-                enabled = !state.isSaving
+                enabled = !state.isSaving && !state.isLoading
             ) {
                 if (state.isSaving) {
                     CircularProgressIndicator(

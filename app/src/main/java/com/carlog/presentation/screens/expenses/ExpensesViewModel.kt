@@ -1,5 +1,8 @@
 package com.carlog.presentation.screens.expenses
 
+import kotlinx.coroutines.flow.map
+import com.carlog.presentation.components.ActionErrors
+import com.carlog.R
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -24,6 +27,9 @@ class ExpensesViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle
 ) : ViewModel() {
 
+    /** Сбои действий, у которых нет своей формы */
+    val actionErrors = ActionErrors()
+
     private val carId: Long = savedStateHandle.get<Long>("carId") ?: 0L
 
     val car: StateFlow<Car?> = carRepository.getCarById(carId)
@@ -34,8 +40,14 @@ class ExpensesViewModel @Inject constructor(
     private val _sortType = MutableStateFlow(SortType.DATE_DESC)
     val sortType: StateFlow<SortType> = _sortType.asStateFlow()
 
+    /**
+     * Список вместе со своей сортировкой: по ней экран понимает, что порядок уже новый.
+     * items = null — данные ещё не пришли: без этого экран на миг показывал «Нет записей»
+     */
+    data class SortedExpenses(val sort: SortType, val items: List<Expense>?)
+
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    val expenses: StateFlow<List<Expense>> = _sortType.flatMapLatest { sort ->
+    val expenses: StateFlow<SortedExpenses> = _sortType.flatMapLatest { sort ->
         when (sort) {
             SortType.DATE_DESC -> expenseRepository.getExpensesSortedByDateDesc(carId)
             SortType.DATE_ASC -> expenseRepository.getExpensesSortedByDateAsc(carId)
@@ -43,8 +55,8 @@ class ExpensesViewModel @Inject constructor(
             SortType.MILEAGE_ASC -> expenseRepository.getExpensesSortedByMileageAsc(carId)
             SortType.COST_DESC -> expenseRepository.getExpensesSortedByCostDesc(carId)
             SortType.COST_ASC -> expenseRepository.getExpensesSortedByCostAsc(carId)
-        }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        }.map { SortedExpenses(sort, it) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SortedExpenses(SortType.DATE_DESC, null))
 
     fun setSortType(sortType: SortType) {
         _sortType.value = sortType
@@ -64,7 +76,7 @@ class ExpensesViewModel @Inject constructor(
     // === Удаление ===
 
     fun deleteExpense(expense: Expense) {
-        viewModelScope.launch {
+        actionErrors.launch(viewModelScope, R.string.error_deleting) {
             expenseRepository.deleteExpense(expense)
             // Обновляем пробег автомобиля после удаления
             carRepository.updateCarMileageAfterDelete(expense.carId, expense.mileage)

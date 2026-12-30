@@ -47,6 +47,9 @@ data class Consumable(
     // Сколько штук (четыре свечи); cost — сумма за все. У жидкостей количество не
     // спрашивается — для них есть объём
     val quantity: Int = 1,
+    // Присадка к маслу; её стоимость уже внутри cost — отдельно в деньгах не прибавлять
+    val additiveName: String? = null,
+    val additiveCost: Double? = null,
     val createdAt: Long,
     val updatedAt: Long
-)
+) : java.io.Serializable

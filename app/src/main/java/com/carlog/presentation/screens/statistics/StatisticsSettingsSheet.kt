@@ -1,125 +1,328 @@
 package com.carlog.presentation.screens.statistics
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.carlog.R
 import com.carlog.domain.model.*
 
 /**
- * «Настроить» (1.5.0): какие блоки статистики показывать для этой машины и как строить
- * график ремонтов нарастающим итогом. «Общая» и «Топливо» — основа, их не выключить.
+ * «Настроить» (1.5.0): какие блоки статистики показывать для этой машины и как их считать.
+ * «Общая» и «Топливо» — основа, их не выключить.
+ *
+ * Окно — короткий список разделов по вкладкам статистики: у каждого в подписи видно, что
+ * выбрано сейчас, а сами настройки раскрываются по нажатию. Раскрыт один раздел за раз, иначе
+ * список снова становится простынёй.
+ *
+ * @param initialTab вкладка, с которой открыли окно, — её раздел раскрыт сразу
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StatisticsSettingsSheet(
     settings: StatisticsSettings,
+    initialTab: StatisticsTab,
     onBlockVisibleChange: (StatisticsBlock, Boolean) -> Unit,
     onRepairsUnitChange: (RepairsChartUnit) -> Unit,
     onRepairsAccumulationChange: (RepairsAccumulation) -> Unit,
     onRepairsScopeChange: (RepairsScope) -> Unit,
     onUpkeepCategoryChange: (CostCategory, Boolean) -> Unit,
+    onFullTankTrackingChange: (Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Text(
-                text = stringResource(R.string.stats_customize_title),
-                style = MaterialTheme.typography.titleLarge
-            )
-            Text(
-                text = stringResource(R.string.stats_customize_hint),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        // Сразу на всю высоту содержимого: иначе раскрытый раздел уходил бы под край экрана
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ) {
+        StatisticsSettingsContent(
+            settings = settings,
+            initialTab = initialTab,
+            onBlockVisibleChange = onBlockVisibleChange,
+            onRepairsUnitChange = onRepairsUnitChange,
+            onRepairsAccumulationChange = onRepairsAccumulationChange,
+            onRepairsScopeChange = onRepairsScopeChange,
+            onUpkeepCategoryChange = onUpkeepCategoryChange,
+            onFullTankTrackingChange = onFullTankTrackingChange
+        )
+    }
+}
 
-            StatisticsTab.entries
-                .filter { tab -> StatisticsBlock.entries.any { it.tab == tab } }
-                .forEach { tab ->
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        text = stringResource(tab.sectionTitleRes),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    StatisticsBlock.entries.filter { it.tab == tab }.forEach { block ->
-                        BlockRow(
+/** Содержимое окна отдельно от самого окна — чтобы проверять его тестом */
+@Composable
+internal fun StatisticsSettingsContent(
+    settings: StatisticsSettings,
+    initialTab: StatisticsTab,
+    onBlockVisibleChange: (StatisticsBlock, Boolean) -> Unit,
+    onRepairsUnitChange: (RepairsChartUnit) -> Unit,
+    onRepairsAccumulationChange: (RepairsAccumulation) -> Unit,
+    onRepairsScopeChange: (RepairsScope) -> Unit,
+    onUpkeepCategoryChange: (CostCategory, Boolean) -> Unit,
+    onFullTankTrackingChange: (Boolean) -> Unit
+) {
+    var openTab by rememberSaveable { mutableStateOf<StatisticsTab?>(initialTab) }
+    var openBlock by rememberSaveable { mutableStateOf<StatisticsBlock?>(null) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 32.dp)
+    ) {
+        Text(
+            text = stringResource(R.string.stats_customize_title),
+            style = MaterialTheme.typography.titleLarge
+        )
+        Text(
+            text = stringResource(R.string.stats_customize_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
+        )
+
+        // У «Общего» настроек нет — раздела тоже
+        StatisticsTab.entries.filter { it != StatisticsTab.GENERAL }.forEach { tab ->
+            val blocks = StatisticsBlock.entries.filter { it.tab == tab }
+            HorizontalDivider()
+
+            // Один блок на вкладке — раскрывать нечего, переключатель сразу в строке раздела
+            if (blocks.size == 1) {
+                val block = blocks.single()
+                SwitchRow(
+                    title = stringResource(tab.sectionTitleRes),
+                    subtitle = stringResource(block.titleRes),
+                    titleStyle = MaterialTheme.typography.titleMedium,
+                    checked = settings.isVisible(block),
+                    onCheckedChange = { onBlockVisibleChange(block, it) }
+                )
+                return@forEach
+            }
+
+            val expanded = openTab == tab
+            ExpandableRow(
+                title = stringResource(tab.sectionTitleRes),
+                subtitle = sectionSummary(tab, blocks, settings),
+                expanded = expanded,
+                onClick = {
+                    openTab = if (expanded) null else tab
+                    openBlock = null
+                }
+            )
+            AnimatedVisibility(visible = expanded) {
+                Column(modifier = Modifier.padding(start = 12.dp, bottom = 8.dp)) {
+                    if (tab == StatisticsTab.FUEL) {
+                        SwitchRow(
+                            title = stringResource(R.string.stats_full_tank_option),
+                            subtitle = stringResource(R.string.stats_full_tank_option_hint),
+                            checked = settings.fullTankTracking,
+                            onCheckedChange = onFullTankTrackingChange
+                        )
+                    }
+                    blocks.forEach { block ->
+                        SwitchRow(
                             title = stringResource(block.titleRes),
                             checked = settings.isVisible(block),
                             onCheckedChange = { onBlockVisibleChange(block, it) }
                         )
-                        if (block == StatisticsBlock.UPKEEP && settings.isVisible(block)) {
-                            UpkeepCategoryOptions(settings = settings, onChange = onUpkeepCategoryChange)
-                        }
-                        if (block == StatisticsBlock.REPAIRS_CUMULATIVE && settings.isVisible(block)) {
-                            RepairsChartOptions(
-                                settings = settings,
-                                onUnitChange = onRepairsUnitChange,
-                                onAccumulationChange = onRepairsAccumulationChange,
-                                onScopeChange = onRepairsScopeChange
-                            )
+                        // Настройки скрытого блока ни на что не влияют — не показываем
+                        val summary = blockOptionsSummary(block, settings)
+                        if (summary != null && settings.isVisible(block)) {
+                            BlockOptions(
+                                summary = summary,
+                                expanded = openBlock == block,
+                                onToggle = { openBlock = if (openBlock == block) null else block }
+                            ) {
+                                if (block == StatisticsBlock.UPKEEP) {
+                                    UpkeepCategoryOptions(settings, onUpkeepCategoryChange)
+                                } else {
+                                    RepairsChartOptions(
+                                        settings = settings,
+                                        onUnitChange = onRepairsUnitChange,
+                                        onAccumulationChange = onRepairsAccumulationChange,
+                                        onScopeChange = onRepairsScopeChange
+                                    )
+                                }
+                            }
                         }
                     }
                 }
+            }
         }
+        HorizontalDivider()
+    }
+}
+
+/** Подпись раздела: что выбрано, без раскрытия */
+@Composable
+private fun sectionSummary(
+    tab: StatisticsTab,
+    blocks: List<StatisticsBlock>,
+    settings: StatisticsSettings
+): String {
+    if (tab == StatisticsTab.FUEL) {
+        return stringResource(
+            if (settings.fullTankTracking) R.string.stats_customize_full_tank_on
+            else R.string.stats_customize_full_tank_off
+        )
+    }
+    val visible = blocks.count { settings.isVisible(it) }
+    return when (visible) {
+        0 -> stringResource(R.string.stats_customize_tab_hidden)
+        blocks.size -> stringResource(R.string.stats_customize_all_blocks)
+        else -> stringResource(R.string.stats_customize_some_blocks, visible, blocks.size)
+    }
+}
+
+/** Что сейчас выбрано в настройках блока; null — у блока их нет */
+@Composable
+private fun blockOptionsSummary(block: StatisticsBlock, settings: StatisticsSettings): String? = when (block) {
+    StatisticsBlock.UPKEEP -> {
+        val labels = StatisticsLabels(java.util.Locale.getDefault())
+        val excluded = CostCategory.entries.filterNot { settings.includesInUpkeep(it) }
+        if (excluded.isEmpty()) stringResource(R.string.stats_customize_upkeep_all)
+        else stringResource(R.string.stats_upkeep_excluded, excluded.joinToString { it.label(labels) })
+    }
+    StatisticsBlock.REPAIRS_CUMULATIVE -> listOf(
+        stringResource(settings.repairsScope.labelRes),
+        stringResource(settings.repairsUnit.labelRes),
+        stringResource(settings.repairsAccumulation.labelRes)
+    ).joinToString(" · ")
+    else -> null
+}
+
+@Composable
+private fun ExpandableRow(title: String, subtitle: String, expanded: Boolean, onClick: () -> Unit) {
+    val state = stringResource(if (expanded) R.string.stats_customize_expanded else R.string.stats_customize_collapsed)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { stateDescription = state }
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = title, style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Icon(
+            imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
 @Composable
-private fun BlockRow(title: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+private fun SwitchRow(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    subtitle: String? = null,
+    titleStyle: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.bodyMedium
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(role = Role.Checkbox) { onCheckedChange(!checked) }
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
+            .heightIn(min = 48.dp)
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Checkbox(checked = checked, onCheckedChange = onCheckedChange)
-        Text(text = title, style = MaterialTheme.typography.bodyMedium)
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 12.dp)
+        ) {
+            Text(text = title, style = titleStyle)
+            if (subtitle != null) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        // Нажимается вся строка, отдельной цели у переключателя нет
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 
-/** Что входит в «Содержание машины»: категории с галочками, по умолчанию все */
+/** Настройки блока: строка с текущим выбором, по нажатию — сами варианты */
+@Composable
+private fun BlockOptions(
+    summary: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val state = stringResource(if (expanded) R.string.stats_customize_expanded else R.string.stats_customize_collapsed)
+    Column(modifier = Modifier.padding(bottom = 4.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(role = Role.Button, onClick = onToggle)
+                .semantics { stateDescription = state }
+                .padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = summary,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            Icon(
+                imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .padding(start = 4.dp)
+                    .size(18.dp)
+            )
+        }
+        AnimatedVisibility(visible = expanded) { Column(content = content) }
+    }
+}
+
+/** Что входит в «Содержание машины» */
 @Composable
 private fun UpkeepCategoryOptions(
     settings: StatisticsSettings,
     onChange: (CostCategory, Boolean) -> Unit
 ) {
     val labels = StatisticsLabels(java.util.Locale.getDefault())
-    Column(modifier = Modifier.padding(start = 48.dp)) {
-        Text(
-            text = stringResource(R.string.stats_upkeep_option_categories),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 4.dp)
-        )
+    ChipGroup(title = stringResource(R.string.stats_upkeep_option_categories)) {
         CostCategory.entries.forEach { category ->
-            val checked = settings.includesInUpkeep(category)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(role = Role.Checkbox) { onChange(category, !checked) },
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Checkbox(checked = checked, onCheckedChange = { onChange(category, it) })
-                Text(text = category.label(labels), style = MaterialTheme.typography.bodySmall)
-            }
+            val included = settings.includesInUpkeep(category)
+            OptionChip(category.label(labels), included) { onChange(category, !included) }
         }
     }
 }
@@ -131,62 +334,65 @@ private fun RepairsChartOptions(
     onAccumulationChange: (RepairsAccumulation) -> Unit,
     onScopeChange: (RepairsScope) -> Unit
 ) {
-    Column(modifier = Modifier.padding(start = 48.dp)) {
-        OptionGroup(
-            title = stringResource(R.string.stats_repairs_option_scope),
-            options = listOf(
-                RepairsScope.REPAIRS to R.string.stats_repairs_scope_repairs,
-                RepairsScope.REPAIRS_AND_MAINTENANCE to R.string.stats_repairs_scope_with_maintenance
-            ),
-            selected = settings.repairsScope,
-            onSelect = onScopeChange
-        )
-        OptionGroup(
-            title = stringResource(R.string.stats_repairs_option_unit),
-            options = listOf(
-                RepairsChartUnit.MONEY to R.string.stats_repairs_unit_money,
-                RepairsChartUnit.PERCENT_OF_PRICE to R.string.stats_repairs_unit_percent
-            ),
-            selected = settings.repairsUnit,
-            onSelect = onUnitChange
-        )
-        OptionGroup(
-            title = stringResource(R.string.stats_repairs_option_accumulation),
-            options = listOf(
-                RepairsAccumulation.SINCE_PURCHASE to R.string.stats_repairs_accumulation_since_purchase,
-                RepairsAccumulation.RESET_EACH_YEAR to R.string.stats_repairs_accumulation_reset
-            ),
-            selected = settings.repairsAccumulation,
-            onSelect = onAccumulationChange
-        )
+    ChipGroup(title = stringResource(R.string.stats_repairs_option_scope)) {
+        RepairsScope.entries.forEach {
+            OptionChip(stringResource(it.labelRes), it == settings.repairsScope) { onScopeChange(it) }
+        }
+    }
+    ChipGroup(title = stringResource(R.string.stats_repairs_option_unit)) {
+        RepairsChartUnit.entries.forEach {
+            OptionChip(stringResource(it.labelRes), it == settings.repairsUnit) { onUnitChange(it) }
+        }
+    }
+    ChipGroup(title = stringResource(R.string.stats_repairs_option_accumulation)) {
+        RepairsAccumulation.entries.forEach {
+            OptionChip(stringResource(it.labelRes), it == settings.repairsAccumulation) { onAccumulationChange(it) }
+        }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun <T> OptionGroup(
-    title: String,
-    options: List<Pair<T, Int>>,
-    selected: T,
-    onSelect: (T) -> Unit
-) {
+private fun ChipGroup(title: String, chips: @Composable () -> Unit) {
     Text(
         text = title,
         style = MaterialTheme.typography.labelMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = 8.dp)
+        modifier = Modifier.padding(top = 4.dp)
     )
-    options.forEach { (value, labelRes) ->
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .selectable(selected = value == selected, role = Role.RadioButton) { onSelect(value) },
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            RadioButton(selected = value == selected, onClick = { onSelect(value) })
-            Text(text = stringResource(labelRes), style = MaterialTheme.typography.bodySmall)
-        }
-    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { chips() }
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun OptionChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(label) },
+        leadingIcon = if (selected) {
+            { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(FilterChipDefaults.IconSize)) }
+        } else null
+    )
+}
+
+private val RepairsScope.labelRes: Int
+    get() = when (this) {
+        RepairsScope.REPAIRS -> R.string.stats_repairs_scope_repairs
+        RepairsScope.REPAIRS_AND_MAINTENANCE -> R.string.stats_repairs_scope_with_maintenance
+    }
+
+private val RepairsChartUnit.labelRes: Int
+    get() = when (this) {
+        RepairsChartUnit.MONEY -> R.string.stats_repairs_unit_money
+        RepairsChartUnit.PERCENT_OF_PRICE -> R.string.stats_repairs_unit_percent
+    }
+
+private val RepairsAccumulation.labelRes: Int
+    get() = when (this) {
+        RepairsAccumulation.SINCE_PURCHASE -> R.string.stats_repairs_accumulation_since_purchase
+        RepairsAccumulation.RESET_EACH_YEAR -> R.string.stats_repairs_accumulation_reset
+    }
 
 private val StatisticsTab.sectionTitleRes: Int
     get() = when (this) {

@@ -1,5 +1,16 @@
 package com.carlog.presentation.screens.consumables
 
+import com.carlog.presentation.components.rememberExitGuard
+import com.carlog.presentation.components.AdditiveFields
+import com.carlog.domain.model.OilAdditive
+import com.carlog.presentation.components.IntervalFields
+import androidx.compose.foundation.clickable
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.carlog.util.toMoneyInput
+import com.carlog.util.formatVolume
+import com.carlog.util.formatCurrency
+import com.carlog.presentation.components.storedLabel
+import com.carlog.util.moneyInputError
 import com.carlog.presentation.components.ConsumableDeleteDialog
 import com.carlog.util.PickerDates
 import androidx.compose.foundation.layout.*
@@ -26,7 +37,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.compose.ui.text.style.TextAlign
 import com.carlog.R
+import com.carlog.presentation.components.EntryDialogProperties
+import com.carlog.presentation.components.ErrorText
+import com.carlog.util.moneyLabel
+import com.carlog.util.formatNumber
+import com.carlog.presentation.components.FormError
+import com.carlog.presentation.components.OnResume
 import com.carlog.presentation.components.quantityPriceText
 import com.carlog.domain.model.Consumable
 import com.carlog.domain.model.ConsumableCategories
@@ -38,6 +56,8 @@ import com.carlog.util.toDecimalOrNull
 import java.text.SimpleDateFormat
 import java.util.*
 import com.carlog.presentation.components.MoneyVisualTransformation
+import com.carlog.presentation.components.text
+import com.carlog.util.text
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -61,19 +81,31 @@ fun AddConsumableScreen(
         )
     }
 
+    // Прошлый расходник снят позже новой установки — стоит ли новый сейчас, знает только человек
+    state.removedLaterQuestion?.let { question ->
+        RemovedLaterDialog(
+            question = question,
+            onDismiss = viewModel::dismissRemovedLaterQuestion,
+            onAnswer = viewModel::answerRemovedLater
+        )
+    }
+
     LaunchedEffect(state.isSaved) {
         if (state.isSaved) {
             onNavigateBack()
         }
     }
     
+    val exit = rememberExitGuard(viewModel.edits, onNavigateBack)
+
     Scaffold(
+        modifier = exit.modifier,
         topBar = {
             TopAppBar(
-                title = { Text(if (consumableId != null) "Редактировать расходник" else "Добавить расходник") },
+                title = { Text(if (consumableId != null) stringResource(R.string.to_consumable_edit_title) else stringResource(R.string.add_consumable)) },
                 navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
+                    IconButton(onClick = exit.leave) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
                     }
                 },
                 actions = {
@@ -81,7 +113,7 @@ fun AddConsumableScreen(
                         onClick = { viewModel.saveConsumable() },
                         enabled = !state.isSaving
                     ) {
-                        Icon(Icons.Default.Check, "Сохранить")
+                        Icon(Icons.Default.Check, stringResource(R.string.save))
                     }
                 }
             )
@@ -106,7 +138,7 @@ fun AddConsumableScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 Text(
-                    text = "Основная информация",
+                    text = stringResource(R.string.basic_information),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -119,13 +151,13 @@ fun AddConsumableScreen(
                     onExpandedChange = { categoryExpanded = !categoryExpanded }
                 ) {
                     OutlinedTextField(
-                        value = state.category,
+                        value = storedLabel(state.category),
                         onValueChange = {},
                         readOnly = true,
                         label = { Text(stringResource(R.string.category_label)) },
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = categoryExpanded) },
                         isError = state.categoryError != null,
-                        supportingText = state.categoryError?.let { { Text(it) } },
+                        supportingText = state.categoryError?.let { { ErrorText(it) } },
                         modifier = Modifier
                             .fillMaxWidth()
                             .menuAnchor()
@@ -137,7 +169,7 @@ fun AddConsumableScreen(
                     ) {
                         availableCategories.forEach { cat ->
                             DropdownMenuItem(
-                                text = { Text(cat) },
+                                text = { Text(storedLabel(cat)) },
                                 onClick = {
                                     viewModel.updateCategory(cat)
                                     categoryExpanded = false
@@ -164,9 +196,10 @@ fun AddConsumableScreen(
                 OutlinedTextField(
                     value = state.installationMileage,
                     onValueChange = viewModel::updateInstallationMileage,
+                    enabled = !state.isPartOfEvent,
                     label = { Text(stringResource(R.string.installation_mileage)) },
                     isError = state.installationMileageError != null,
-                    supportingText = state.installationMileageError?.let { { Text(it) } },
+                    supportingText = state.installationMileageError?.let { { ErrorText(it) } },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -176,6 +209,7 @@ fun AddConsumableScreen(
                 
                 OutlinedCard(
                     modifier = Modifier.fillMaxWidth(),
+                    enabled = !state.isPartOfEvent,
                     onClick = { showDatePicker = true }
                 ) {
                     Row(
@@ -187,12 +221,12 @@ fun AddConsumableScreen(
                     ) {
                         Column {
                             Text(
-                                text = "Дата установки",
+                                text = stringResource(R.string.installed_on),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary
                             )
                             Text(
-                                text = SimpleDateFormat("dd MMMM yyyy", Locale("ru")).format(Date(state.installationDate)),
+                                text = SimpleDateFormat("dd MMMM yyyy", Locale.getDefault()).format(Date(state.installationDate)),
                                 style = MaterialTheme.typography.bodyLarge
                             )
                         }
@@ -219,7 +253,7 @@ fun AddConsumableScreen(
                                     showDatePicker = false
                                 }
                             ) {
-                                Text("OK")
+                                Text(stringResource(R.string.ok))
                             }
                         },
                         dismissButton = {
@@ -232,17 +266,26 @@ fun AddConsumableScreen(
                     }
                 }
                 
+                if (state.isPartOfEvent) {
+                    Text(
+                        text = stringResource(R.string.position_when_in_event_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
                 // Количество задаётся в окне ТО; здесь его нет, но стоимость — сумма за все
                 // штуки, и без подсказки «2 000» у четырёх свечей читалось бы как цена одной
-                val quantity = state.originalConsumable?.quantity ?: 1
+                val quantity = state.originalConsumable?.quantity
+                    ?.takeIf { ConsumableFormRules.supportsQuantity(state.category) } ?: 1
                 OutlinedTextField(
                     value = state.cost,
                     onValueChange = viewModel::updateCost,
-                    label = { Text(stringResource(R.string.cost_rub)) },
+                    label = { Text(moneyLabel(R.string.cost_rub)) },
                     isError = state.costError != null,
                     supportingText = when {
                         state.costError != null -> {
-                            { Text(state.costError!!) }
+                            { ErrorText(state.costError) }
                         }
                         quantity > 1 -> {
                             { Text(stringResource(R.string.price_total_for_quantity, quantity)) }
@@ -254,8 +297,14 @@ fun AddConsumableScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
                 
+                if (OilAdditive.supports(state.category)) {
+                    AdditiveFields(state.additive, viewModel::updateAdditive)
+                }
+                
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { viewModel.updateIsInstalledAtService(!state.isInstalledAtService) },
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -266,15 +315,21 @@ fun AddConsumableScreen(
                     )
                 }
                 
-                if (state.isInstalledAtService) {
+                if (state.isInstalledAtService && state.isPartOfEvent) {
+                    Text(
+                        text = stringResource(R.string.consumable_service_in_event_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else if (state.isInstalledAtService) {
                     OutlinedTextField(
                         value = state.serviceCost,
                         onValueChange = viewModel::updateServiceCost,
-                        label = { Text(stringResource(R.string.service_cost_consumable)) },
+                        label = { Text(moneyLabel(R.string.service_cost_consumable)) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         visualTransformation = MoneyVisualTransformation,
                         isError = state.serviceCostError != null,
-                        supportingText = state.serviceCostError?.let { { Text(it) } },
+                        supportingText = state.serviceCostError?.let { { ErrorText(it) } },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -286,7 +341,7 @@ fun AddConsumableScreen(
                         label = { Text(stringResource(R.string.volume_liters)) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         isError = state.volumeError != null,
-                        supportingText = state.volumeError?.let { { Text(it) } },
+                        supportingText = state.volumeError?.let { { ErrorText(it) } },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -294,29 +349,17 @@ fun AddConsumableScreen(
                 HorizontalDivider()
                 
                 Text(
-                    text = "Интервалы замены",
+                    text = stringResource(R.string.replacement_intervals_title),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.primary
                 )
                 
-                OutlinedTextField(
-                    value = state.replacementIntervalMileage,
-                    onValueChange = viewModel::updateReplacementIntervalMileage,
-                    label = { Text(stringResource(R.string.mileage_interval_km)) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    isError = state.intervalMileageError != null,
-                    supportingText = state.intervalMileageError?.let { { Text(it) } },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                
-                OutlinedTextField(
-                    value = state.replacementIntervalDays,
-                    onValueChange = viewModel::updateReplacementIntervalDays,
-                    label = { Text(stringResource(R.string.days_interval_label)) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    isError = state.intervalDaysError != null,
-                    supportingText = state.intervalDaysError?.let { { Text(it) } },
-                    modifier = Modifier.fillMaxWidth()
+                IntervalFields(
+                    category = state.category,
+                    mileage = state.replacementIntervalMileage,
+                    days = state.replacementIntervalDays,
+                    onMileageChange = viewModel::updateReplacementIntervalMileage,
+                    onDaysChange = viewModel::updateReplacementIntervalDays
                 )
                 
                 OutlinedTextField(
@@ -342,13 +385,7 @@ fun AddConsumableScreen(
                     }
                 }
                 
-                state.error?.let { error ->
-                    Text(
-                        text = error,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
+                FormError(state.error)
             }
         }
     }
@@ -365,28 +402,31 @@ fun ConsumableDetailScreen(
     // Замена «на другой»: новый расходник открывается с датой и пробегом замены
     onNavigateToReplacement: (carId: Long, category: String, date: Long, mileage: Int) -> Unit =
         { id, category, _, _ -> onNavigateToAddConsumable(id, category) },
+    // Старые «Шины»: куда они переехали
+    oldTires: @Composable (Consumable) -> Unit = {},
     viewModel: ConsumableDetailViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val showDeleteDialog by viewModel.showDeleteDialog.collectAsState()
     val showReplaceDialog by viewModel.showReplaceDialog.collectAsState()
+    OnResume { viewModel.refreshToday() }
     val showReplaceSameDialog by viewModel.showReplaceSameDialog.collectAsState()
     // Расход масла: окно долива (editingTopUp == null — новый), правка падения уровня,
     // объём щупа и вопрос об уровне при замене «на другой расходник»
-    var showTopUpDialog by remember { mutableStateOf(false) }
-    var editingTopUp by remember { mutableStateOf<com.carlog.domain.model.OilTopUp?>(null) }
-    var showLevelDropEdit by remember { mutableStateOf(false) }
-    var showDipstickDialog by remember { mutableStateOf(false) }
-    var showLevelDropBeforeDifferent by remember { mutableStateOf(false) }
+    var showTopUpDialog by rememberSaveable { mutableStateOf(false) }
+    var editingTopUp by rememberSaveable { mutableStateOf<com.carlog.domain.model.OilTopUp?>(null) }
+    var showLevelDropEdit by rememberSaveable { mutableStateOf(false) }
+    var showDipstickDialog by rememberSaveable { mutableStateOf(false) }
+    var showLevelDropBeforeDifferent by rememberSaveable { mutableStateOf(false) }
     // «Заменить на другой»: сначала дата и пробег замены, потом (у масла) уровень
-    var showReplaceDifferentDialog by remember { mutableStateOf(false) }
-    var differentReplacement by remember { mutableStateOf<Pair<Long, Int>?>(null) }
+    var showReplaceDifferentDialog by rememberSaveable { mutableStateOf(false) }
+    var differentReplacement by rememberSaveable { mutableStateOf<Pair<Long, Int>?>(null) }
     val actionError by viewModel.actionError.collectAsState()
     val context = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(actionError) {
         actionError?.let {
             android.widget.Toast.makeText(
-                context, context.getString(R.string.consumable_action_failed, it), android.widget.Toast.LENGTH_LONG
+                context, context.text(it), android.widget.Toast.LENGTH_LONG
             ).show()
             viewModel.consumeActionError()
         }
@@ -431,6 +471,15 @@ fun ConsumableDetailScreen(
                     statusInfo = state.statusInfo,
                     currentMileage = state.currentMileage,
                     onReplaceClick = { viewModel.showReplaceDialog() },
+                    header = {
+                        val shown = state.consumable
+                        if (shown.category == ConsumableCategories.TIRES) oldTires(shown)
+                        if (shown.category in ConsumableCategories.MOVED) {
+                            MovedCategoryCard(shown.category, shown.isActive) {
+                                viewModel.replaceWithDifferentConsumable(System.currentTimeMillis(), state.currentMileage) { _, _ -> onNavigateBack() }
+                            }
+                        }
+                    },
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(paddingValues),
@@ -438,6 +487,7 @@ fun ConsumableDetailScreen(
                         {
                             OilConsumptionCard(
                                 interval = interval,
+                                unassignedTopUps = state.unassignedTopUps,
                                 overallPer1000Km = state.oilOverallPer1000Km,
                                 overallIsApproximate = state.oilOverallIsApproximate,
                                 car = state.car,
@@ -458,7 +508,7 @@ fun ConsumableDetailScreen(
                         .padding(paddingValues),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(text = state.message, color = MaterialTheme.colorScheme.error)
+                    Text(text = state.message.text(), color = MaterialTheme.colorScheme.error)
                 }
             }
         }
@@ -466,11 +516,16 @@ fun ConsumableDetailScreen(
     
     // Delete Dialog
     if (showDeleteDialog && uiState is ConsumableDetailUiState.Success) {
+        val deleted = (uiState as ConsumableDetailUiState.Success).consumable
+        val inEvent = deleted.linkedMaintenanceId != null
+        val tiresPrice = deleted.cost?.takeIf { it > 0 && deleted.category == ConsumableCategories.TIRES }
         ConsumableDeleteDialog(
             title = stringResource(R.string.delete_consumable_title),
-            message = stringResource(R.string.delete_consumable_message),
+            message = stringResource(R.string.delete_consumable_message) +
+                (if (inEvent) "\n\n" + stringResource(R.string.delete_consumable_event_note) else "") +
+                (tiresPrice?.let { "\n\n" + stringResource(R.string.old_tires_delete_note, formatCurrency(it)) } ?: ""),
             loadPlan = { viewModel.deletePlan() },
-            onDelete = { restore -> viewModel.deleteConsumable(restore) { onNavigateBack() } },
+            onDelete = { restore, _ -> viewModel.deleteConsumable(restore) { onNavigateBack() } },
             onDismiss = { viewModel.dismissDeleteDialog() }
         )
     }
@@ -508,13 +563,13 @@ fun ConsumableDetailScreen(
     // Replace same consumable dialog - ввод параметров
     if (showReplaceSameDialog && uiState is ConsumableDetailUiState.Success) {
         val currentState = uiState as ConsumableDetailUiState.Success
-        var cost by remember { mutableStateOf(currentState.consumable.cost?.toString() ?: "") }
-        var isService by remember { mutableStateOf(currentState.consumable.isInstalledAtService) }
-        var serviceCost by remember { mutableStateOf(currentState.consumable.serviceCost?.toString() ?: "") }
-        var replacementDate by remember { mutableStateOf(System.currentTimeMillis()) }
+        var cost by rememberSaveable { mutableStateOf(currentState.consumable.cost?.toMoneyInput() ?: "") }
+        var isService by rememberSaveable { mutableStateOf(currentState.consumable.isInstalledAtService) }
+        var serviceCost by rememberSaveable { mutableStateOf(currentState.consumable.serviceCost?.toMoneyInput() ?: "") }
+        var replacementDate by rememberSaveable { mutableStateOf(System.currentTimeMillis()) }
         // Пробег замены вводится: ТО часто вносят задним числом, и текущий пробег машины
         // тогда не тот, на котором меняли
-        var replacementMileage by remember { mutableStateOf(currentState.currentMileage.toString()) }
+        var replacementMileage by rememberSaveable { mutableStateOf(currentState.currentMileage.toString()) }
         var showProblem by remember { mutableStateOf(false) }
         val problem = ConsumableFormRules.replacementProblem(
             currentState.consumable.installationMileage,
@@ -522,6 +577,9 @@ fun ConsumableDetailScreen(
             replacementMileage,
             replacementDate
         )
+        // Неверная сумма раньше молча терялась, а минус сохранялся как есть
+        val costError = moneyInputError(cost)
+        val serviceCostError = if (isService) moneyInputError(serviceCost) else null
         // Моторное масло: насколько упал уровень на старом — без доливов угар иначе не виден
         val levelDraft = if (currentState.oil != null) {
             rememberOilLevelDropDraft(
@@ -533,9 +591,11 @@ fun ConsumableDetailScreen(
         
         AlertDialog(
             onDismissRequest = { viewModel.dismissReplaceSameDialog() },
+            properties = EntryDialogProperties,
             title = { Text(stringResource(R.string.replace_same_title)) },
             text = {
                 Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     ReplacementWhenFields(
@@ -552,11 +612,15 @@ fun ConsumableDetailScreen(
                         label = { Text(stringResource(R.string.consumable_cost_label)) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         visualTransformation = MoneyVisualTransformation,
+                        isError = showProblem && costError != null,
+                        supportingText = costError?.takeIf { showProblem }?.let { { Text(it.text()) } },
                         modifier = Modifier.fillMaxWidth()
                     )
                     
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { isService = !isService },
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -571,9 +635,11 @@ fun ConsumableDetailScreen(
                         OutlinedTextField(
                             value = serviceCost,
                             onValueChange = { serviceCost = it },
-                            label = { Text(stringResource(R.string.service_cost_consumable)) },
+                            label = { Text(moneyLabel(R.string.service_cost_consumable)) },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             visualTransformation = MoneyVisualTransformation,
+                            isError = showProblem && serviceCostError != null,
+                            supportingText = serviceCostError?.takeIf { showProblem }?.let { { Text(it.text()) } },
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -586,7 +652,7 @@ fun ConsumableDetailScreen(
             },
             confirmButton = {
                 TextButton(onClick = {
-                    if (problem != null) {
+                    if (problem != null || costError != null || serviceCostError != null) {
                         showProblem = true
                         return@TextButton
                     }
@@ -622,8 +688,8 @@ fun ConsumableDetailScreen(
     // «Заменить на другой»: когда и на каком пробеге сняли старый
     if (showReplaceDifferentDialog && uiState is ConsumableDetailUiState.Success) {
         val currentState = uiState as ConsumableDetailUiState.Success
-        var replacementDate by remember { mutableStateOf(System.currentTimeMillis()) }
-        var replacementMileage by remember { mutableStateOf(currentState.currentMileage.toString()) }
+        var replacementDate by rememberSaveable { mutableStateOf(System.currentTimeMillis()) }
+        var replacementMileage by rememberSaveable { mutableStateOf(currentState.currentMileage.toString()) }
         var showProblem by remember { mutableStateOf(false) }
         val problem = ConsumableFormRules.replacementProblem(
             currentState.consumable.installationMileage,
@@ -633,9 +699,13 @@ fun ConsumableDetailScreen(
         )
         AlertDialog(
             onDismissRequest = { showReplaceDifferentDialog = false },
+            properties = EntryDialogProperties,
             title = { Text(stringResource(R.string.replace_different_title)) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                     ReplacementWhenFields(
                         date = replacementDate,
                         onDateChange = { replacementDate = it },
@@ -740,15 +810,19 @@ fun ConsumableDetailContent(
     onReplaceClick: () -> Unit,
     modifier: Modifier = Modifier,
     // Расход масла — только у моторного масла при включённом учёте
-    oilContent: (@Composable () -> Unit)? = null
+    oilContent: (@Composable () -> Unit)? = null,
+    header: @Composable () -> Unit = {}
 ) {
+    // Убранную категорию и шины заменяют в другом месте: ни кнопки «Заменить», ни срока
+    val isMoved = consumable.category in ConsumableCategories.MOVED || consumable.category == ConsumableCategories.TIRES
     Column(
         modifier = modifier
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        if (consumable.isActive) {
+        header()
+        if (consumable.isActive && !isMoved) {
             Button(
                 onClick = onReplaceClick,
                 modifier = Modifier.fillMaxWidth(),
@@ -762,19 +836,19 @@ fun ConsumableDetailContent(
             ) {
                 Text(
                     when (statusInfo.status) {
-                        ConsumableStatus.Status.CRITICAL -> "Заменить срочно!"
-                        ConsumableStatus.Status.WARNING -> "Заменить расходник"
-                        else -> "Заменить расходник"
+                        ConsumableStatus.Status.CRITICAL -> stringResource(R.string.replace_urgently)
+                        ConsumableStatus.Status.WARNING -> stringResource(R.string.replace_consumable_title)
+                        else -> stringResource(R.string.replace_consumable_title)
                     }
                 )
             }
         }
         
         // Status Card
-        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        if (!isMoved) ElevatedCard(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text(
-                    text = if (consumable.isActive) "Активен" else "Заменен",
+                    text = if (consumable.isActive) stringResource(R.string.consumable_active) else stringResource(R.string.replaced_value),
                     style = MaterialTheme.typography.titleMedium,
                     color = if (consumable.isActive) MaterialTheme.colorScheme.primary 
                             else MaterialTheme.colorScheme.onSurfaceVariant
@@ -782,13 +856,20 @@ fun ConsumableDetailContent(
                 
                 if (consumable.isActive && statusInfo.remainingMileage != null) {
                     Text(
-                        text = "Осталось: ${statusInfo.remainingMileage} км",
+                        text = if (statusInfo.remainingMileage < 0) {
+                            stringResource(R.string.interval_exceeded_mileage, stringResource(R.string.value_km, formatNumber(-statusInfo.remainingMileage)))
+                        } else stringResource(R.string.remaining_km, statusInfo.remainingMileage),
                         style = MaterialTheme.typography.bodyMedium
                     )
                 }
                 if (consumable.isActive && statusInfo.remainingDays != null) {
                     Text(
-                        text = "Осталось: ${statusInfo.remainingDays} дн",
+                        text = when {
+                            statusInfo.remainingDays < 0 ->
+                                stringResource(R.string.date_exceeded, stringResource(R.string.value_days, -statusInfo.remainingDays))
+                            statusInfo.remainingDays == 0 -> stringResource(R.string.consumable_due_today)
+                            else -> stringResource(R.string.remaining_days, statusInfo.remainingDays)
+                        },
                         style = MaterialTheme.typography.bodyMedium
                     )
                 }
@@ -804,15 +885,21 @@ fun ConsumableDetailContent(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = "Основная информация",
+                    text = stringResource(R.string.basic_information),
                     style = MaterialTheme.typography.titleMedium
                 )
-                DetailRow("Категория", consumable.category)
-                consumable.manufacturer?.let { DetailRow("Производитель", it) }
-                consumable.articleNumber?.let { DetailRow("Артикул", it) }
-                consumable.cost?.let { DetailRow("Стоимость", quantityPriceText(it, consumable.quantity)) }
-                DetailRow("Установлен в сервисе", if (consumable.isInstalledAtService) "Да" else "Нет")
-                consumable.volume?.let { DetailRow("Объем", "$it л") }
+                DetailRow(stringResource(R.string.report_col_category), storedLabel(consumable.category))
+                consumable.manufacturer?.let { DetailRow(stringResource(R.string.manufacturer), it) }
+                consumable.articleNumber?.let { DetailRow(stringResource(R.string.article_number), it) }
+                consumable.cost?.let { DetailRow(stringResource(R.string.cost_title), quantityPriceText(it, consumable.quantity)) }
+                if (consumable.additiveName != null || consumable.additiveCost != null) {
+                    DetailRow(
+                        stringResource(R.string.additive_included),
+                        listOfNotNull(consumable.additiveName, consumable.additiveCost?.let { formatCurrency(it) }).joinToString(", ")
+                    )
+                }
+                DetailRow(stringResource(R.string.installed_at_service), if (consumable.isInstalledAtService) stringResource(R.string.yes) else stringResource(R.string.no))
+                consumable.volume?.let { DetailRow(stringResource(R.string.volume_label), stringResource(R.string.value_liters, formatVolume(it))) }
             }
         }
         
@@ -823,14 +910,14 @@ fun ConsumableDetailContent(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = "Пробег",
+                    text = stringResource(R.string.report_col_mileage),
                     style = MaterialTheme.typography.titleMedium
                 )
-                DetailRow("Установлен", "${consumable.installationMileage} км")
-                consumable.replacementMileage?.let { DetailRow("Заменен", "$it км") }
+                DetailRow(stringResource(R.string.report_col_installed), stringResource(R.string.value_km, formatNumber(consumable.installationMileage)))
+                consumable.replacementMileage?.let { DetailRow(stringResource(R.string.replaced_value), stringResource(R.string.value_km, formatNumber(it))) }
                 if (consumable.isActive) {
                     val used = currentMileage - consumable.installationMileage
-                    DetailRow("Использовано", "$used км")
+                    DetailRow(stringResource(R.string.used_label), stringResource(R.string.value_km, formatNumber(used)))
                 }
             }
         }
@@ -843,14 +930,14 @@ fun ConsumableDetailContent(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Интервалы замены",
+                        text = stringResource(R.string.replacement_intervals_title),
                         style = MaterialTheme.typography.titleMedium
                     )
                     consumable.replacementIntervalMileage?.let { 
-                        DetailRow("По пробегу", "$it км") 
+                        DetailRow(stringResource(R.string.by_mileage), stringResource(R.string.value_km, formatNumber(it))) 
                     }
                     consumable.replacementIntervalDays?.let { 
-                        DetailRow("По времени", "$it дн") 
+                        DetailRow(stringResource(R.string.by_time), stringResource(R.string.value_days, it)) 
                     }
                 }
             }
@@ -864,7 +951,7 @@ fun ConsumableDetailContent(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Заметки",
+                        text = stringResource(R.string.notes),
                         style = MaterialTheme.typography.titleMedium
                     )
                     Text(text = notes)
@@ -878,10 +965,10 @@ fun ConsumableDetailContent(
 fun DetailRow(label: String, value: String) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Text(text = label, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(text = value)
+        Text(text = value, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
     }
 }
 
@@ -924,7 +1011,7 @@ fun ConsumablesHistoryScreen(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "Нет расходников для отображения истории",
+                    text = stringResource(R.string.consumables_history_empty),
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -939,7 +1026,7 @@ fun ConsumablesHistoryScreen(
             ) {
                 item {
                     Text(
-                        text = "Выберите категорию для просмотра истории",
+                        text = stringResource(R.string.consumables_history_pick),
                         style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.padding(bottom = 8.dp)
                     )
@@ -951,7 +1038,7 @@ fun ConsumablesHistoryScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = category,
+                            text = storedLabel(category),
                             modifier = Modifier.padding(16.dp),
                             style = MaterialTheme.typography.bodyLarge
                         )
@@ -976,12 +1063,15 @@ fun ConsumablesSettingsScreen(
         }
     }
     
+    val exit = rememberExitGuard(viewModel.edits, onNavigateBack)
+
     Scaffold(
+        modifier = exit.modifier,
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.consumable_settings_label)) },
                 navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
+                    IconButton(onClick = exit.leave) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
                     }
                 }
@@ -1007,50 +1097,35 @@ fun ConsumablesSettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 Text(
-                    text = "Дополнительные категории",
+                    text = stringResource(R.string.additional_categories),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.primary
                 )
                 
                 Text(
-                    text = "Выберите дополнительные категории расходников:",
+                    text = stringResource(R.string.additional_categories_hint),
                     style = MaterialTheme.typography.bodyMedium
                 )
                 
-                ConsumableCategories.ADDITIONAL_CATEGORIES.forEach { category ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = category,
-                            modifier = Modifier.weight(1f),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        Checkbox(
-                            checked = state.selectedCategories.contains(category),
-                            onCheckedChange = { viewModel.toggleCategory(category) }
-                        )
-                    }
-                }
+                AdditionalCategories(state, viewModel::toggleCategory)
                 
                 HorizontalDivider()
                 
                 Text(
-                    text = "Интервалы замены и объемы",
+                    text = stringResource(R.string.intervals_title),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.primary
                 )
                 
                 Text(
-                    text = "Настройте интервалы по умолчанию для каждой категории:",
+                    text = stringResource(R.string.intervals_hint),
                     style = MaterialTheme.typography.bodyMedium
                 )
                 
-                val allCategories = ConsumableCategories.STANDARD_CATEGORIES + state.selectedCategories
-                
-                allCategories.forEach { category ->
+                state.visibleCategories.forEach { category ->
+                    // Раскрытие держится за категорией, а не за местом в списке: сняли галочку
+                    // с дополнительной — раскрывалась соседняя
+                    key(category) {
                     var expanded by remember { mutableStateOf(false) }
                     
                     ElevatedCard(
@@ -1064,7 +1139,7 @@ fun ConsumablesSettingsScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = category,
+                                    text = storedLabel(category),
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -1079,22 +1154,12 @@ fun ConsumablesSettingsScreen(
                                 
                                 val (mileage, days) = viewModel.getInterval(category)
                                 
-                                OutlinedTextField(
-                                    value = mileage,
-                                    onValueChange = { viewModel.updateIntervalMileage(category, it) },
-                                    label = { Text(stringResource(R.string.mileage_interval_km)) },
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                
-                                Spacer(modifier = Modifier.height(8.dp))
-                                
-                                OutlinedTextField(
-                                    value = days,
-                                    onValueChange = { viewModel.updateIntervalDays(category, it) },
-                                    label = { Text(stringResource(R.string.days_interval_label)) },
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    modifier = Modifier.fillMaxWidth()
+                                IntervalFields(
+                                    category = category,
+                                    mileage = mileage,
+                                    days = days,
+                                    onMileageChange = { viewModel.updateIntervalMileage(category, it) },
+                                    onDaysChange = { viewModel.updateIntervalDays(category, it) }
                                 )
                                 
                                 if (ConsumableCategories.FLUID_CATEGORIES.contains(category)) {
@@ -1110,6 +1175,7 @@ fun ConsumablesSettingsScreen(
                                 }
                             }
                         }
+                    }
                     }
                 }
                 
@@ -1128,13 +1194,7 @@ fun ConsumablesSettingsScreen(
                     }
                 }
                 
-                state.error?.let { error ->
-                    Text(
-                        text = error,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
+                FormError(state.error)
             }
         }
     }

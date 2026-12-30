@@ -2,6 +2,7 @@ package com.carlog.presentation.screens.statistics
 
 import com.carlog.domain.model.StatisticsPeriod
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
 import java.time.YearMonth
@@ -20,7 +21,7 @@ class StatisticsRangeTextTest {
         val today = LocalDate.of(2026, 12, 14) // понедельник; диапазон с 14.11 (суббота)
         val lines = StatisticsRangeText.dateRange(StatisticsPeriod.MONTH, null, today, ru).lines()
         assertEquals(6, lines.size)
-        assertEquals("неделя 1: 9 нояб. - 15 нояб.", lines.first())
+        assertEquals("неделя 1: 14 нояб. - 15 нояб.", lines.first())
         // Последняя неделя заканчивается сегодня, а не в воскресенье
         assertEquals("неделя 6: 14 дек. - 14 дек.", lines.last())
     }
@@ -43,5 +44,36 @@ class StatisticsRangeTextTest {
     @Test
     fun `год и всё время — без подписи диапазона`() {
         assertEquals("", StatisticsRangeText.dateRange(StatisticsPeriod.YEAR, null, LocalDate.of(2026, 12, 14), ru))
+    }
+
+    @Test
+    fun `выбранный месяц поверх «Всего времени» показывает графики`() {
+        // Регрессия: «Всё время» — период по умолчанию, и месяц, выбранный поверх него,
+        // оставался без трендов на «Общей», «Топливе» и «Ремонтах»
+        val month = YearMonth.of(2026, 11)
+        assertEquals(true, StatisticsRangeText.showsTrend(StatisticsPeriod.ALL_TIME, month))
+        assertEquals(false, StatisticsRangeText.showsTrend(StatisticsPeriod.ALL_TIME, null))
+        assertEquals(true, StatisticsRangeText.showsTrend(StatisticsPeriod.YEAR, null))
+    }
+
+    @Test
+    fun `выбранный месяц подписан «по дням» при любом периоде`() {
+        // Регрессия: подпись бралась у периода — после «Года» выходило «по 4 месяца»
+        val month = YearMonth.of(2026, 11)
+        StatisticsPeriod.entries.forEach { period ->
+            assertEquals(period.name, com.carlog.R.string.stats_by_days, StatisticsRangeText.groupingLabelRes(period, month))
+        }
+        assertEquals(com.carlog.R.string.stats_by_four_months, StatisticsRangeText.groupingLabelRes(StatisticsPeriod.YEAR, null))
+    }
+
+    /** BUG-209: «Месяц» начинается с середины недели, а подпись называла её понедельник */
+    @Test
+    fun `первая неделя месяца начинается с начала диапазона`() {
+        // 29.12.2026 — вторник, месяц назад — воскресенье 29.11.2026
+        val text = StatisticsRangeText.dateRange(StatisticsPeriod.MONTH, null, LocalDate.of(2026, 12, 29), Locale.ENGLISH)
+        val lines = text.lines()
+        assertEquals(6, lines.size)
+        assertTrue(lines.first(), lines.first().endsWith(": 29 Nov - 29 Nov"))
+        assertTrue(lines[1], lines[1].endsWith(": 30 Nov - 6 Dec"))
     }
 }

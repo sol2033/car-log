@@ -1,5 +1,6 @@
 package com.carlog.presentation.screens.statistics
 
+import com.carlog.presentation.components.ActionErrors
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -12,6 +13,7 @@ import com.carlog.data.local.dao.CarValuationDao
 import com.carlog.data.local.dao.ExpenseDao
 import com.carlog.data.local.dao.FineDao
 import com.carlog.data.local.dao.OilTopUpDao
+import com.carlog.data.local.dao.WheelDao
 import com.carlog.data.local.dao.PartDao
 import com.carlog.data.local.dao.RefuelingDao
 import com.carlog.data.local.dao.TollPaymentDao
@@ -23,13 +25,18 @@ import com.carlog.domain.model.*
 import com.carlog.di.DefaultDispatcher
 import com.carlog.util.DateUtils
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.YearMonth
 import javax.inject.Inject
+import com.carlog.R
+import com.carlog.util.UiText
+import com.carlog.util.toUiText
 
 data class StatisticsUiState(
     val statistics: CarStatistics = CarStatistics(null, null, null, null, null, isEmpty = true),
@@ -50,7 +57,7 @@ data class StatisticsUiState(
     val repairsChartYear: Int? = null,
     val repairsChart: CumulativeChart? = null,
     val isLoading: Boolean = true,
-    val error: String? = null
+    val error: UiText? = null
 )
 
 @HiltViewModel
@@ -66,6 +73,7 @@ class StatisticsViewModel @Inject constructor(
     private val fineDao: FineDao,
     private val tollPaymentDao: TollPaymentDao,
     private val oilTopUpDao: OilTopUpDao,
+    private val wheelDao: WheelDao,
     private val valuationDao: CarValuationDao,
     private val appPreferences: AppPreferences,
     private val carRepository: CarRepository,
@@ -74,6 +82,9 @@ class StatisticsViewModel @Inject constructor(
     @DefaultDispatcher private val computationDispatcher: CoroutineDispatcher,
     savedStateHandle: SavedStateHandle
 ) : ViewModel() {
+
+    /** Сбои действий, у которых нет своей формы */
+    val actionErrors = ActionErrors()
     
     private val carId: Long = savedStateHandle.get<Long>("carId") ?: 0L
     
@@ -85,6 +96,17 @@ class StatisticsViewModel @Inject constructor(
     private var lastSource: StatisticsSource? = null
     private var lastValuations: List<CarValuation> = emptyList()
 
+    // Текущий пересчёт. Каждый новый отменяет предыдущий: иначе при быстрой смене фильтров
+    // долгий расчёт («Всё время») мог закончиться позже короткого («Неделя») и перезаписать
+    // экран цифрами уже не выбранного периода
+    private var reloadJob: Job? = null
+
+    /** Подменяется в тестах */
+    internal var today: () -> LocalDate = { LocalDate.now() }
+
+    /** За какой день посчитано то, что на экране */
+    private var calculatedOn: LocalDate? = null
+
     init {
         loadStatistics()
         observeDataChanges()
@@ -94,31 +116,48 @@ class StatisticsViewModel @Inject constructor(
     private fun observeSettings() {
         viewModelScope.launch {
             appPreferences.statisticsSettings(carId).collectLatest { settings ->
-                if (settings == _uiState.value.settings) return@collectLatest
+                val previous = _uiState.value.settings
+                if (settings == previous) return@collectLatest
                 _uiState.value = _uiState.value.copy(settings = settings)
-                recalculateDerived()
+                // Полный бак меняет расход на вкладке «Топливо» — это основной расчёт, не производный
+                if (settings.fullTankTracking != previous.fullTankTracking) loadStatistics(showLoading = false)
+                else recalculateDerived()
             }
         }
     }
 
     fun setBlockVisible(block: StatisticsBlock, visible: Boolean) {
-        viewModelScope.launch { appPreferences.setStatisticsBlockVisible(carId, block, visible) }
+        actionErrors.launch(viewModelScope) { appPreferences.setStatisticsBlockVisible(carId, block, visible) }
     }
 
     fun setRepairsUnit(unit: RepairsChartUnit) {
-        viewModelScope.launch { appPreferences.setRepairsChartUnit(carId, unit) }
+        actionErrors.launch(viewModelScope) { appPreferences.setRepairsChartUnit(carId, unit) }
     }
 
     fun setRepairsAccumulation(accumulation: RepairsAccumulation) {
-        viewModelScope.launch { appPreferences.setRepairsAccumulation(carId, accumulation) }
+        actionErrors.launch(viewModelScope) { appPreferences.setRepairsAccumulation(carId, accumulation) }
     }
 
     fun setRepairsScope(scope: RepairsScope) {
-        viewModelScope.launch { appPreferences.setRepairsScope(carId, scope) }
+        actionErrors.launch(viewModelScope) { appPreferences.setRepairsScope(carId, scope) }
+    }
+
+    fun setFullTankTracking(enabled: Boolean) {
+        actionErrors.launch(viewModelScope) { appPreferences.setFullTankTracking(carId, enabled) }
+    }
+
+    /** Расход с даты: точкой отсчёта станет первая заправка в этот день или позже */
+    fun startFuelConsumptionFrom(date: LocalDate) {
+        actionErrors.launch(viewModelScope) {
+            val found = refuelingRepository.startConsumptionFrom(carId, DateUtils.startOfDayMillis(date))
+            carRepository.setFuelResetPending(carId, !found)
+            dataChangeNotifier.notifyDataChanged()
+            _uiState.value = _uiState.value.copy(fuelResetPending = !found)
+        }
     }
 
     fun setUpkeepCategoryIncluded(category: CostCategory, included: Boolean) {
-        viewModelScope.launch { appPreferences.setUpkeepCategoryIncluded(carId, category, included) }
+        actionErrors.launch(viewModelScope) { appPreferences.setUpkeepCategoryIncluded(carId, category, included) }
     }
 
     fun setRepairsChartMode(mode: RepairsChartMode) {
@@ -141,7 +180,7 @@ class StatisticsViewModel @Inject constructor(
         return RepairsCumulative.build(
             entries = ownership.repairsEntries,
             ownershipStart = ownership.ownershipStart,
-            today = LocalDate.now(),
+            today = this.today(),
             purchasePrice = ownership.purchasePrice,
             settings = state.settings,
             mode = state.repairsChartMode,
@@ -157,6 +196,8 @@ class StatisticsViewModel @Inject constructor(
         val (ownership, comparison) = withContext(computationDispatcher) {
             derivedStatistics(source, lastValuations, state.settings, state.excludeAccidents)
         }
+        // Пока считали, записи перечитали: свежий результат уже на экране или вот-вот будет
+        if (source !== lastSource) return
         val updated = _uiState.value.copy(ownership = ownership, comparison = comparison)
         _uiState.value = updated.copy(repairsChart = repairsChart(ownership, updated))
     }
@@ -171,7 +212,7 @@ class StatisticsViewModel @Inject constructor(
         val needOwnership = settings.anyVisible(StatisticsTab.OWNERSHIP)
         val needComparison = settings.anyVisible(StatisticsTab.COMPARISON)
         if (!needOwnership && !needComparison) return null to null
-        val today = LocalDate.now()
+        val today = this.today()
         val locale = java.util.Locale.getDefault()
         val ledger = CostLedger.build(source, excludeAccidents)
         val ownership = if (needOwnership) {
@@ -193,14 +234,14 @@ class StatisticsViewModel @Inject constructor(
      * остаётся в бэкстеке, а данные читаются снимком (`firstOrNull`), поэтому после возврата
      * цифры оставались прежними: человек видел неверные суммы и не понимал, что они устарели.
      *
-     * `collectLatest` обрывает предыдущий пересчёт, если изменения идут подряд.
+     * Новый пересчёт отменяет предыдущий (см. [reloadJob]), если изменения идут подряд.
      * Индикатор загрузки не показываем — экран уже с данными, и мигание было бы лишним.
      */
     private fun observeDataChanges() {
         viewModelScope.launch {
             dataChangeNotifier.dataVersion
                 .drop(1)
-                .collectLatest { reloadStatistics(showLoading = false) }
+                .collect { loadStatistics(showLoading = false) }
         }
     }
     
@@ -225,7 +266,7 @@ class StatisticsViewModel @Inject constructor(
      * (§4.5 бизнес-логики). Записи, литры и деньги остаются в статистике.
      */
     fun requestFuelConsumptionReset() {
-        viewModelScope.launch {
+        actionErrors.launch(viewModelScope) {
             carRepository.setFuelResetPending(carId, true)
             dataChangeNotifier.notifyDataChanged()
             _uiState.value = _uiState.value.copy(fuelResetPending = true)
@@ -234,7 +275,7 @@ class StatisticsViewModel @Inject constructor(
 
     /** Отменяет запрос: следующая заправка точкой отсчёта не станет */
     fun cancelFuelConsumptionReset() {
-        viewModelScope.launch {
+        actionErrors.launch(viewModelScope) {
             carRepository.setFuelResetPending(carId, false)
             dataChangeNotifier.notifyDataChanged()
             _uiState.value = _uiState.value.copy(fuelResetPending = false)
@@ -243,7 +284,7 @@ class StatisticsViewModel @Inject constructor(
 
     /** Снимает уже назначенную точку отсчёта: расход снова считается по всей истории */
     fun clearFuelConsumptionReset() {
-        viewModelScope.launch {
+        actionErrors.launch(viewModelScope) {
             refuelingRepository.clearConsumptionResetPoints(carId)
             carRepository.setFuelResetPending(carId, false)
             dataChangeNotifier.notifyDataChanged()
@@ -256,12 +297,19 @@ class StatisticsViewModel @Inject constructor(
         loadStatistics()
     }
     
-    private fun loadStatistics() {
-        viewModelScope.launch { reloadStatistics(showLoading = true) }
+    /** Экран снова на виду: наступил новый день — сдвинулись периоды, сроки и «на сегодня» */
+    fun refreshToday() {
+        if (calculatedOn != null && calculatedOn != today()) loadStatistics(showLoading = false)
+    }
+
+    private fun loadStatistics(showLoading: Boolean = true) {
+        reloadJob?.cancel()
+        reloadJob = viewModelScope.launch { reloadStatistics(showLoading) }
     }
 
     private suspend fun reloadStatistics(showLoading: Boolean) {
         try {
+            calculatedOn = today()
             if (showLoading) _uiState.value = _uiState.value.copy(isLoading = true)
                 
             val period = _uiState.value.selectedPeriod
@@ -306,11 +354,12 @@ class StatisticsViewModel @Inject constructor(
                 fines = fines,
                 tollPayments = tollPayments,
                 oilTopUps = oilTopUps,
+                wheelItems = wheelDao.getItems(carId).firstOrNull() ?: emptyList(),
                 oilEnabled = oilEnabled
             )
             lastSource = source
             lastValuations = valuations
-            val (statistics, derived) = withContext(computationDispatcher) {
+            val (statistics, firstDerived) = withContext(computationDispatcher) {
                 StatisticsCalculator.calculate(
                     source,
                     StatisticsQuery(
@@ -320,9 +369,20 @@ class StatisticsViewModel @Inject constructor(
                         mileageFilter = mileageFilter,
                         excludeAccidents = excludeAccidents,
                         // Язык приложения: MainActivity ставит его локалью по умолчанию
-                        locale = java.util.Locale.getDefault()
+                        locale = java.util.Locale.getDefault(),
+                        fullTankTracking = settings.fullTankTracking
                     )
                 ) to derivedStatistics(source, valuations, settings, excludeAccidents)
+            }
+
+            // Настройку могли сменить во время расчёта: её собственный пересчёт этот бы и затёр
+            var derived = firstDerived
+            var usedSettings = settings
+            while (_uiState.value.settings != usedSettings) {
+                usedSettings = _uiState.value.settings
+                derived = withContext(computationDispatcher) {
+                    derivedStatistics(source, valuations, usedSettings, excludeAccidents)
+                }
             }
 
             val updated = _uiState.value.copy(
@@ -335,49 +395,20 @@ class StatisticsViewModel @Inject constructor(
             )
             _uiState.value = updated.copy(repairsChart = repairsChart(derived.first, updated))
                 
+        } catch (e: CancellationException) {
+            // Пересчёт отменён более новым — это не ошибка. Раньше отмену ловил общий catch,
+            // и на мгновение показывался экран ошибки «…was cancelled»
+            throw e
         } catch (e: Exception) {
             _uiState.value = _uiState.value.copy(
                 isLoading = false,
-                error = e.message ?: "Ошибка при загрузке статистики"
+                error = e.toUiText(R.string.error_stats_loading)
             )
         }
     }
 
     private fun getPeriodDates(period: StatisticsPeriod): Pair<Long, Long> {
-        val now = LocalDate.now()
-        
-        val (startDate, endDate) = when (period) {
-            StatisticsPeriod.WEEK -> {
-                // Текущая неделя: понедельник - воскресенье
-                val monday = now.minusDays(now.dayOfWeek.value.toLong() - 1)
-                val sunday = monday.plusDays(6)
-                monday to sunday
-            }
-            StatisticsPeriod.TWO_WEEKS -> {
-                // 2 недели: предыдущая неделя + текущая неделя (до сегодня)
-                val currentMonday = now.minusDays(now.dayOfWeek.value.toLong() - 1)
-                val previousMonday = currentMonday.minusWeeks(1)
-                previousMonday to now
-            }
-            StatisticsPeriod.MONTH -> {
-                now.minusMonths(1) to now
-            }
-            StatisticsPeriod.THREE_MONTHS -> {
-                now.minusMonths(3) to now
-            }
-            StatisticsPeriod.SIX_MONTHS -> {
-                now.minusMonths(6) to now
-            }
-            StatisticsPeriod.YEAR -> {
-                // Текущий год: с 1 января текущего года по сегодня
-                val yearStart = LocalDate.of(now.year, 1, 1)
-                yearStart to now
-            }
-            StatisticsPeriod.ALL_TIME -> {
-                LocalDate.of(2000, 1, 1) to now
-            }
-        }
-        
+        val (startDate, endDate) = StatisticsPeriodRange.of(period, today())
         return Pair(
             DateUtils.startOfDayMillis(startDate),
             DateUtils.endOfDayMillis(endDate)
@@ -407,4 +438,37 @@ class StatisticsViewModel @Inject constructor(
         }
     }
 
+}
+
+/** Диапазон дат фиксированного периода — чистая функция, чтобы границы проверялись тестом */
+internal object StatisticsPeriodRange {
+
+    /**
+     * «Всё время» — с запасом: с 2000 года в него не входили записи о старой машине, хотя
+     * «Владение» и журналы отчёта их считали. Пустых точек на графиках это не добавляет —
+     * они начинаются с первой записи
+     */
+    val ALL_TIME_START: LocalDate = LocalDate.of(1900, 1, 1)
+
+    fun of(period: StatisticsPeriod, now: LocalDate): Pair<LocalDate, LocalDate> = when (period) {
+        StatisticsPeriod.WEEK -> {
+            // Текущая неделя: понедельник - воскресенье
+            val monday = now.minusDays(now.dayOfWeek.value.toLong() - 1)
+            monday to monday.plusDays(6)
+        }
+        StatisticsPeriod.TWO_WEEKS -> {
+            // 2 недели: предыдущая неделя + текущая неделя (до сегодня)
+            val currentMonday = now.minusDays(now.dayOfWeek.value.toLong() - 1)
+            currentMonday.minusWeeks(1) to now
+        }
+        StatisticsPeriod.MONTH -> now.minusMonths(1) to now
+        StatisticsPeriod.THREE_MONTHS -> now.minusMonths(3) to now
+        // Шесть календарных месяцев, включая текущий, — ровно три блока графика по 2 месяца.
+        // Раньше диапазон начинался с «сегодня минус 6 месяцев», а первый блок — на месяц позже:
+        // траты из хвоста седьмого месяца попадали в итог, а на графике — в чужой блок
+        StatisticsPeriod.SIX_MONTHS -> now.withDayOfMonth(1).minusMonths(5) to now
+        // Текущий год: с 1 января текущего года по сегодня
+        StatisticsPeriod.YEAR -> LocalDate.of(now.year, 1, 1) to now
+        StatisticsPeriod.ALL_TIME -> ALL_TIME_START to now
+    }
 }

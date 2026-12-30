@@ -18,6 +18,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import com.carlog.R
+import com.carlog.presentation.components.ActionErrors
+import com.carlog.util.UiText
+import com.carlog.util.toUiText
 
 data class BreakdownsUiState(
     val breakdowns: List<Breakdown> = emptyList(),
@@ -28,7 +32,7 @@ data class BreakdownsUiState(
      */
     val typesByBreakdown: Map<Long, List<MaintenanceType>> = emptyMap(),
     val isLoading: Boolean = true,
-    val error: String? = null
+    val error: UiText? = null
 ) {
     /** Пока типы не досчитались, показываем то, что записано в самой записи */
     fun typesOf(breakdown: Breakdown): List<MaintenanceType> =
@@ -59,6 +63,9 @@ class BreakdownsViewModel @Inject constructor(
 
     private val carId: Long = savedStateHandle.get<Long>("carId") ?: 0L
 
+    /** Сбой удаления показывается сообщением, список остаётся на месте */
+    val actionErrors = ActionErrors()
+
     private val _uiState = MutableStateFlow(BreakdownsUiState())
     val uiState: StateFlow<BreakdownsUiState> = _uiState.asStateFlow()
 
@@ -79,14 +86,14 @@ class BreakdownsViewModel @Inject constructor(
                 ) { breakdowns, parts, consumables ->
                     val partsById = parts.associateBy { it.id }
                     val types = breakdowns.associate { breakdown ->
+                        val eventConsumables = consumables.filter { it.linkedMaintenanceId == breakdown.id }
                         breakdown.id to EventComposition.typesOf(
                             fallbackType = MaintenanceType.fromString(breakdown.maintenanceType),
-                            hasConsumables = consumables.any {
-                                it.linkedMaintenanceId == breakdown.id
-                            },
+                            hasConsumables = eventConsumables.isNotEmpty(),
                             partTypes = breakdown.installedPartIds.orEmpty()
                                 .mapNotNull { partsById[it] }
-                                .map { EventComposition.typeOfPart(it.maintenanceType) }
+                                .map { EventComposition.typeOfPart(it.maintenanceType) },
+                            unlistedCost = breakdown.partsCost - eventConsumables.sumOf { it.cost ?: 0.0 }
                         )
                     }
                     breakdowns to types
@@ -100,7 +107,7 @@ class BreakdownsViewModel @Inject constructor(
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
-                    error = e.message
+                    error = e.toUiText(R.string.error_loading)
                 )
             }
         }
@@ -113,17 +120,18 @@ class BreakdownsViewModel @Inject constructor(
     /** Сколько расходников уйдёт вместе с ТО и кого из предшественников можно вернуть */
     suspend fun deletePlan(breakdown: Breakdown) = breakdownRepository.deletePlan(breakdown)
 
-    fun deleteBreakdown(breakdown: Breakdown, restorePredecessors: Boolean = false) {
-        viewModelScope.launch {
-            try {
-                breakdownRepository.deleteBreakdown(breakdown, restorePredecessors)
-                // Обновляем пробег автомобиля до максимального
-                carRepository.updateCarMileageAfterDelete(breakdown.carId, breakdown.breakdownMileage)
-                // Уведомляем об изменении данных для авто-бэкапа
-                dataChangeNotifier.notifyDataChanged()
-            } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(error = e.message)
-            }
+    fun deleteBreakdown(
+        breakdown: Breakdown,
+        restorePredecessors: Boolean = false,
+        deleteParts: Boolean = false
+    ) {
+        actionErrors.launch(viewModelScope, R.string.error_deleting) {
+            val removedMileage =
+                breakdownRepository.deleteBreakdown(breakdown, restorePredecessors, deleteParts)
+            // Обновляем пробег автомобиля до максимального
+            carRepository.updateCarMileageAfterDelete(breakdown.carId, removedMileage)
+            // Уведомляем об изменении данных для авто-бэкапа
+            dataChangeNotifier.notifyDataChanged()
         }
     }
 }

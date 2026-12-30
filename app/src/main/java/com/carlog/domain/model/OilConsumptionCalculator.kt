@@ -81,14 +81,18 @@ object OilConsumptionCalculator {
                 topUpLiters = topUpLiters,
                 levelDrop = drop,
                 distanceKm = distance,
-                per1000Km = if (distance > 0) (topUpLiters + (drop?.liters ?: 0.0)) / distance * 1000 else null
+                // Ни доливов, ни ответа об уровне — расход неизвестен, а не нулевой
+                per1000Km = if (distance > 0 && (oilTopUps.isNotEmpty() || drop != null)) {
+                    (topUpLiters + (drop?.liters ?: 0.0)) / distance * 1000
+                } else null
             )
         }
     }
 
     /**
      * Средний расход за историю — только по завершённым интервалам: у текущего масла
-     * падение уровня ещё неизвестно, и его доливы занизили бы среднее.
+     * падение уровня ещё неизвестно, и его доливы занизили бы среднее. Масла, про которые
+     * не записано ничего, тоже не в счёт: их километры тянули бы среднее к нулю.
      */
     fun summarize(
         consumables: List<Consumable>,
@@ -97,7 +101,7 @@ object OilConsumptionCalculator {
         currentMileage: Int
     ): OilConsumptionSummary {
         val all = intervals(consumables, topUps, car, currentMileage)
-        val completed = all.filter { it.isCompleted && it.distanceKm > 0 }
+        val completed = all.filter { it.isCompleted && it.per1000Km != null }
         val totalDistance = completed.sumOf { it.distanceKm }
         val overall = if (completed.isNotEmpty()) {
             completed.sumOf { it.consumedLiters } / totalDistance * 1000
@@ -106,6 +110,7 @@ object OilConsumptionCalculator {
             intervals = all,
             overallPer1000Km = overall,
             overallIsApproximate = completed.any { it.levelDrop?.byDipstick == true },
+            unassignedTopUps = (topUps - all.flatMap { it.topUps }.toSet()).sortedBy { it.mileage },
             overallUsesGuessedDipstick = completed.any { it.levelDrop?.dipstickVolumeIsGuess == true },
             current = all.lastOrNull { !it.isCompleted }
         )
@@ -174,7 +179,7 @@ data class OilInterval(
     val topUpLiters: Double,
     val levelDrop: LevelDrop?,
     val distanceKm: Int,
-    // null — пробега на этом масле ещё нет
+    // null — пробега на этом масле ещё нет или про расход ничего не записано
     val per1000Km: Double?
 ) {
     val consumedLiters: Double get() = topUpLiters + (levelDrop?.liters ?: 0.0)
@@ -186,5 +191,11 @@ data class OilConsumptionSummary(
     val overallPer1000Km: Double?,
     val overallIsApproximate: Boolean,
     val overallUsesGuessedDipstick: Boolean,
+    /**
+     * Доливы, которым в журнале нет масла: раньше первой установки или после замены, нового
+     * масла за которой не записали. В расход не входят, но деньги за них в статистике есть —
+     * поэтому их надо показывать.
+     */
+    val unassignedTopUps: List<OilTopUp>,
     val current: OilInterval?
 )

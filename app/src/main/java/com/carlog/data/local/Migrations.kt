@@ -83,52 +83,60 @@ val MIGRATION_11_12 = object : Migration(11, 12) {
     }
 }
 
+/**
+ * Привязывает к старым поломкам их запчасти. Раньше хватало совпадения даты и пробега — и к событию
+ * могла прирасти запчасть другой машины или купленная отдельно, а деньги за неё пропадали из
+ * расходов. Теперь те же условия, что у [MIGRATION_19_20] ([EventPartLinkRepair]): своя машина,
+ * запчасть создана событием, событие на эту дату и пробег одно, сумма сходится со стоимостью.
+ * Типа обслуживания в этой версии базы ещё нет.
+ */
 val MIGRATION_12_13 = object : Migration(12, 13) {
     override fun migrate(db: SupportSQLiteDatabase) {
-        // Заполняем installedPartIds для старых поломок на основе совпадения даты и пробега
-        // Это безопасная операция: только SELECT и UPDATE, никаких изменений структуры
-        
-        // Получаем все поломки без installedPartIds
-        val cursor = db.query("""
-            SELECT id, breakdownDate, breakdownMileage 
-            FROM breakdowns 
-            WHERE installedPartIds IS NULL OR installedPartIds = '[]' OR installedPartIds = ''
-        """)
-        
-        val updates = mutableListOf<Pair<Long, String>>()
-        
-        while (cursor.moveToNext()) {
-            val breakdownId = cursor.getLong(0)
-            val breakdownDate = cursor.getLong(1)
-            val breakdownMileage = cursor.getInt(2)
-            
-            // Ищем запчасти с такими же датой и пробегом
-            val partsCursor = db.query("""
-                SELECT id 
-                FROM parts 
-                WHERE installDate = ? AND installMileage = ?
-            """, arrayOf(breakdownDate.toString(), breakdownMileage.toString()))
-            
-            val partIds = mutableListOf<Long>()
-            while (partsCursor.moveToNext()) {
-                partIds.add(partsCursor.getLong(0))
-            }
-            partsCursor.close()
-            
-            // Если нашли запчасти, готовим обновление
-            if (partIds.isNotEmpty()) {
-                // Простая JSON сериализация: [1,2,3]
-                val installedPartIdsJson = "[${partIds.joinToString(",")}]"
-                updates.add(Pair(breakdownId, installedPartIdsJson))
+        val type = "REPAIR"
+        val claimed = mutableSetOf<Long>()
+        val events = db.query(
+            "SELECT id, carId, breakdownDate, breakdownMileage, partsCost, installedPartIds FROM breakdowns"
+        ).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) {
+                    val linked = Regex("\\d+").findAll(cursor.getString(5).orEmpty()).map { it.value.toLong() }.toList()
+                    claimed += linked
+                    add(
+                        RepairEvent(
+                            id = cursor.getLong(0),
+                            carId = cursor.getLong(1),
+                            date = cursor.getLong(2),
+                            mileage = cursor.getInt(3),
+                            maintenanceType = type,
+                            partsCost = cursor.getDouble(4),
+                            alreadyLinked = linked.isNotEmpty()
+                        )
+                    )
+                }
             }
         }
-        cursor.close()
-        
-        // Применяем все обновления
-        for ((breakdownId, installedPartIdsJson) in updates) {
+        val parts = db.query(
+            "SELECT id, carId, installDate, installMileage, installationType, price FROM parts"
+        ).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) add(
+                    RepairPart(
+                        id = cursor.getLong(0),
+                        carId = cursor.getLong(1),
+                        installDate = cursor.getLong(2),
+                        installMileage = cursor.getInt(3),
+                        installationType = cursor.getString(4),
+                        maintenanceType = type,
+                        price = cursor.getDouble(5),
+                        claimed = cursor.getLong(0) in claimed
+                    )
+                )
+            }
+        }
+        EventPartLinkRepair.resolveBreakdownLinks(events, parts).forEach { (breakdownId, partIds) ->
             db.execSQL(
                 "UPDATE breakdowns SET installedPartIds = ? WHERE id = ?",
-                arrayOf(installedPartIdsJson, breakdownId.toString())
+                arrayOf<Any>(partIds.joinToString(",", "[", "]"), breakdownId)
             )
         }
     }
@@ -677,5 +685,145 @@ val MIGRATION_30_31 = object : Migration(30, 31) {
                 "FOREIGN KEY(`carId`) REFERENCES `cars`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )"
         )
         db.execSQL("CREATE INDEX IF NOT EXISTS `index_car_valuations_carId` ON `car_valuations` (`carId`)")
+    }
+}
+
+/**
+ * «Полный бак» вернулся (после 1.5.0): `refuelings.isFullTank` снова участвует в расходе.
+ *
+ * С 1.4.0 по 1.5.0 поле не показывалось в форме, а сущность по умолчанию ставила `true` —
+ * у всех заправок этого времени там `true`, хотя полного бака никто не отмечал. Отличить
+ * настоящие отметки (до 1.4.0) от этих нельзя, поэтому сбрасываем все: расход до первых двух
+ * новых полных заправок считается без полного бака, с погрешностью. Схема не меняется.
+ */
+val MIGRATION_31_32 = object : Migration(31, 32) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("UPDATE refuelings SET isFullTank = 0")
+    }
+}
+
+/**
+ * Присадки, AdBlue и колёса (после 1.5.0).
+ *
+ * «Трансмиссионное масло» — категория формы ТО версий 1.1.0–1.2.0, дубль «Масло/жидкость КПП».
+ * После слияния текущих масел могло стать два: текущим остаётся более свежее, остальные
+ * закрываются его установкой. Машины без записей в старой категории не трогаем.
+ */
+val MIGRATION_32_33 = object : Migration(32, 33) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE consumables ADD COLUMN additiveName TEXT")
+        db.execSQL("ALTER TABLE consumables ADD COLUMN additiveCost REAL")
+        db.execSQL("ALTER TABLE refuelings ADD COLUMN additiveName TEXT")
+        db.execSQL("ALTER TABLE refuelings ADD COLUMN additiveCost REAL")
+        db.execSQL("ALTER TABLE refuelings ADD COLUMN adBlueLiters REAL")
+        db.execSQL("ALTER TABLE refuelings ADD COLUMN adBlueCost REAL")
+
+        val old = "Трансмиссионное масло"
+        val current = "Масло/жидкость КПП"
+        val cars = db.query("SELECT DISTINCT carId FROM consumables WHERE category = '$old'").use { cursor ->
+            buildList { while (cursor.moveToNext()) add(cursor.getLong(0)) }
+        }
+        db.execSQL("UPDATE consumables SET category = '$current' WHERE category = '$old'")
+        cars.forEach { carId ->
+            val active = db.query(
+                "SELECT id, installationMileage, installationDate FROM consumables " +
+                    "WHERE carId = $carId AND category = '$current' AND isActive = 1 " +
+                    "ORDER BY installationMileage DESC, installationDate DESC, id DESC"
+            ).use { cursor ->
+                buildList { while (cursor.moveToNext()) add(Triple(cursor.getLong(0), cursor.getLong(1), cursor.getLong(2))) }
+            }
+            active.zipWithNext().forEach { (newer, older) ->
+                db.execSQL(
+                    "UPDATE consumables SET isActive = 0, replacementMileage = ${newer.second}, " +
+                        "replacementDate = ${maxOf(newer.third, older.third)} WHERE id = ${older.first}"
+                )
+            }
+        }
+
+        val car = "FOREIGN KEY(`carId`) REFERENCES `cars`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE "
+        val item = "FOREIGN KEY(`itemId`) REFERENCES `wheel_items`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE "
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `wheel_sets` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`carId` INTEGER NOT NULL, `season` TEXT NOT NULL, `name` TEXT, `notes` TEXT, `archivedDate` INTEGER, " +
+                "`createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, $car)"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `wheel_items` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`carId` INTEGER NOT NULL, `setId` INTEGER, `kind` TEXT NOT NULL, `position` TEXT, `quantity` INTEGER NOT NULL, " +
+                "`manufacturer` TEXT, `model` TEXT, `size` TEXT, `loadIndex` TEXT, `speedIndex` TEXT, `marking` TEXT, " +
+                "`discType` TEXT, `diameter` TEXT, `width` TEXT, `offset` TEXT, `boltPattern` TEXT, `centerBore` TEXT, " +
+                "`initialKm` INTEGER NOT NULL, `purchaseDate` INTEGER NOT NULL, `purchaseMileage` INTEGER NOT NULL, `cost` REAL, " +
+                "`replacementIntervalMileage` INTEGER, `replacementIntervalDays` INTEGER, `retiredDate` INTEGER, " +
+                "`retiredMileage` INTEGER, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, $car)"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `wheel_usages` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`carId` INTEGER NOT NULL, `itemId` INTEGER NOT NULL, `fromDate` INTEGER NOT NULL, `fromMileage` INTEGER NOT NULL, " +
+                "`toDate` INTEGER, `toMileage` INTEGER, $car, $item)"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `tread_measurements` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`carId` INTEGER NOT NULL, `itemId` INTEGER NOT NULL, `date` INTEGER NOT NULL, `mileage` INTEGER NOT NULL, " +
+                "`depthMm` REAL NOT NULL, $car, $item)"
+        )
+        listOf("wheel_sets", "wheel_items", "wheel_usages", "tread_measurements").forEach {
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_${it}_carId` ON `$it` (`carId`)")
+        }
+        listOf("wheel_usages", "tread_measurements").forEach {
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_${it}_itemId` ON `$it` (`itemId`)")
+        }
+    }
+}
+
+/**
+ * 33 → 34: действующие «Шины» из расходников становятся комплектом на машине. Сезона в них не
+ * было — его попросит указать приложение. Цена остаётся в расходнике (он уходит в историю), новая
+ * запись только ссылается на него: иначе деньги посчитались бы дважды или пропали из ТО.
+ */
+val MIGRATION_33_34 = object : Migration(33, 34) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE wheel_items ADD COLUMN sourceConsumableId INTEGER")
+
+        class Tires(val id: Long, val carId: Long, val mileage: Long, val date: Long)
+        val active = db.query(
+            "SELECT id, carId, installationMileage, installationDate FROM consumables " +
+                "WHERE category = 'Шины' AND isActive = 1 ORDER BY carId, installationMileage DESC, installationDate DESC, id DESC"
+        ).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) add(Tires(cursor.getLong(0), cursor.getLong(1), cursor.getLong(2), cursor.getLong(3)))
+            }
+        }
+        val now = System.currentTimeMillis()
+        fun close(tires: Tires, mileage: Long, date: Long) = db.execSQL(
+            "UPDATE consumables SET isActive = 0, replacementMileage = ${maxOf(mileage, tires.mileage)}, " +
+                "replacementDate = ${maxOf(date, tires.date)} WHERE id = ${tires.id}"
+        )
+        active.groupBy { it.carId }.forEach { (carId, tires) ->
+            tires.zipWithNext().forEach { (newer, older) -> close(older, newer.mileage, newer.date) }
+            val current = tires.first()
+            // Колёса уже завели сами: второй комплект на машине стоять не может
+            val mounted = db.query(
+                "SELECT fromMileage, fromDate FROM wheel_usages WHERE carId = $carId AND toMileage IS NULL ORDER BY fromMileage LIMIT 1"
+            ).use { if (it.moveToFirst()) it.getLong(0) to it.getLong(1) else null }
+            if (mounted != null) {
+                close(current, mounted.first, mounted.second)
+                return@forEach
+            }
+            db.execSQL(
+                "INSERT INTO wheel_sets (carId, season, notes, createdAt, updatedAt) " +
+                    "SELECT carId, 'UNKNOWN', notes, $now, $now FROM consumables WHERE id = ${current.id}"
+            )
+            db.execSQL(
+                "INSERT INTO wheel_items (carId, setId, kind, quantity, manufacturer, initialKm, purchaseDate, purchaseMileage, " +
+                    "replacementIntervalMileage, replacementIntervalDays, sourceConsumableId, createdAt, updatedAt) " +
+                    "SELECT carId, last_insert_rowid(), 'TIRE', 4, manufacturer, 0, installationDate, installationMileage, " +
+                    "replacementIntervalMileage, replacementIntervalDays, id, $now, $now FROM consumables WHERE id = ${current.id}"
+            )
+            db.execSQL(
+                "INSERT INTO wheel_usages (carId, itemId, fromDate, fromMileage) " +
+                    "VALUES ($carId, last_insert_rowid(), ${current.date}, ${current.mileage})"
+            )
+            db.execSQL("UPDATE consumables SET isActive = 0 WHERE id = ${current.id}")
+        }
     }
 }

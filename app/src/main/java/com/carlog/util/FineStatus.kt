@@ -62,10 +62,13 @@ object FineStatus {
     }
 
     /** Льготный срок по умолчанию для даты постановления — им предзаполняется форма */
-    fun defaultDiscountUntil(decisionDate: Long): Long {
-        val day = DateUtils.toLocalDate(decisionDate).plusDays(DEFAULT_DISCOUNT_DAYS)
-        return DateUtils.endOfDayMillis(day)
-    }
+    fun defaultDiscountUntil(decisionDate: Long): Long = DateUtils.noonMillis(discountDeadline(decisionDate))
+
+    /**
+     * Срок для записи в базу — полдень своего дня. Раньше хранился конец суток, и стоило уехать
+     * на час восточнее, как срок показывался днём позже: скидка успевала сгореть.
+     */
+    fun storedDeadline(discountUntil: Long): Long = DateUtils.noonMillis(DateUtils.toLocalDate(discountUntil))
 
     /** Последний день льготного срока как календарная дата — для подписей в UI */
     fun discountDeadline(decisionDate: Long): LocalDate =

@@ -1,12 +1,16 @@
 package com.carlog.presentation.screens.language
 
+import android.app.Activity
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -21,6 +25,16 @@ fun LanguageSelectionScreen(
     viewModel: LanguageSelectionViewModel = hiltViewModel()
 ) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val select: (String) -> Unit = { code ->
+        scope.launch {
+            val changed = viewModel.selectLanguage(code)
+            // Сначала переход, потом пересоздание: язык читается в attachBaseContext, а место
+            // в навигации сохраняется — после recreate() человек окажется на приветствии
+            onLanguageSelected()
+            if (changed) (context as? Activity)?.recreate()
+        }
+    }
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -29,6 +43,9 @@ fun LanguageSelectionScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                // Крупный шрифт или альбомная ориентация — без прокрутки первый запуск не пройти
+                .safeDrawingPadding()
+                .verticalScroll(rememberScrollState())
                 .padding(32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
@@ -56,12 +73,7 @@ fun LanguageSelectionScreen(
 
             // Русский язык
             OutlinedCard(
-                onClick = {
-                    scope.launch {
-                        viewModel.selectLanguage("ru")
-                        onLanguageSelected()
-                    }
-                },
+                onClick = { select("ru") },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(100.dp),
@@ -97,12 +109,7 @@ fun LanguageSelectionScreen(
 
             // Английский язык
             OutlinedCard(
-                onClick = {
-                    scope.launch {
-                        viewModel.selectLanguage("en")
-                        onLanguageSelected()
-                    }
-                },
+                onClick = { select("en") },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(100.dp),

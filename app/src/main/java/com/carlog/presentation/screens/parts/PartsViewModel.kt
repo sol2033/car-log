@@ -11,6 +11,10 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import com.carlog.R
+import com.carlog.presentation.components.ActionErrors
+import com.carlog.util.UiText
+import com.carlog.util.toUiText
 
 sealed class PartFilter {
     object All : PartFilter()
@@ -47,7 +51,7 @@ data class PartsUiState(
     val sortDirection: SortDirection = SortDirection.DESCENDING,
     val currentCarMileage: Int = 0,
     val isLoading: Boolean = true,
-    val error: String? = null
+    val error: UiText? = null
 )
 
 @HiltViewModel
@@ -64,6 +68,9 @@ class PartsViewModel @Inject constructor(
     private val _sortOrder = MutableStateFlow<PartSortOrder>(PartSortOrder.ByInstallDate)
     private val _sortDirection = MutableStateFlow<SortDirection>(SortDirection.DESCENDING)
     
+    /** Сбой удаления или отметки о поломке показывается сообщением, список остаётся на месте */
+    val actionErrors = ActionErrors()
+
     private val _uiState = MutableStateFlow(PartsUiState())
     val uiState: StateFlow<PartsUiState> = _uiState.asStateFlow()
     
@@ -153,7 +160,7 @@ class PartsViewModel @Inject constructor(
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
-                    error = e.message
+                    error = e.toUiText(R.string.error_loading)
                 )
             }
         }
@@ -176,29 +183,25 @@ class PartsViewModel @Inject constructor(
     }
     
     fun markPartAsBroken(part: Part, breakdownDate: Long, breakdownMileage: Int, brokenCount: Int = part.quantity) {
-        viewModelScope.launch {
-            try {
-                // Сломалась часть штук — позиция делится, см. PartRepository.markBroken
-                partRepository.markBroken(part, brokenCount, breakdownDate, breakdownMileage)
-                // Уведомляем о изменении данных
-                dataChangeNotifier.notifyDataChanged()
-            } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(error = e.message)
-            }
+        actionErrors.launch(viewModelScope, R.string.error_updating) {
+            // Сломалась часть штук — позиция делится, см. PartRepository.markBroken
+            partRepository.markBroken(part, brokenCount, breakdownDate, breakdownMileage)
+            // Пробег поломки — такая же запись о пробеге машины, как и установка
+            carRepository.updateCarMileageIfNeeded(part.carId, breakdownMileage)
+            // Уведомляем о изменении данных
+            dataChangeNotifier.notifyDataChanged()
         }
     }
     
     fun deletePart(part: Part) {
-        viewModelScope.launch {
-            try {
-                partRepository.deletePart(part)
-                // Обновляем пробег автомобиля до максимального
-                carRepository.updateCarMileageAfterDelete(part.carId, part.installMileage)
-                // Уведомляем о изменении данных
-                dataChangeNotifier.notifyDataChanged()
-            } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(error = e.message)
-            }
+        actionErrors.launch(viewModelScope, R.string.error_deleting) {
+            partRepository.deletePart(part)
+            // Обновляем пробег автомобиля до максимального
+            carRepository.updateCarMileageAfterDelete(
+                part.carId, maxOf(part.installMileage, part.breakdownMileage ?: 0)
+            )
+            // Уведомляем о изменении данных
+            dataChangeNotifier.notifyDataChanged()
         }
     }
 }

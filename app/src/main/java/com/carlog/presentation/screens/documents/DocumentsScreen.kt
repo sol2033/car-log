@@ -1,5 +1,10 @@
 package com.carlog.presentation.screens.documents
 
+import androidx.compose.ui.text.style.TextOverflow
+import com.carlog.presentation.components.OnResume
+import com.carlog.util.formatCurrency
+import com.carlog.presentation.components.ListWithFabPadding
+import com.carlog.presentation.components.storedLabel
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -11,6 +16,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -26,6 +32,7 @@ import com.carlog.domain.model.DocumentTypes
 import com.carlog.util.DocumentStatus
 import java.text.SimpleDateFormat
 import java.util.*
+import com.carlog.presentation.components.text
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -37,7 +44,9 @@ fun DocumentsScreen(
     viewModel: DocumentsViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
-    var selectedTab by remember { mutableStateOf(0) }
+
+    OnResume { viewModel.refreshToday() }
+    var selectedTab by rememberSaveable { mutableStateOf(0) }
 
     Scaffold(
         topBar = {
@@ -106,7 +115,7 @@ fun DocumentsScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = state.message,
+                            text = state.message.text(),
                             color = MaterialTheme.colorScheme.error
                         )
                     }
@@ -125,7 +134,7 @@ fun ActiveDocumentsGrid(
 ) {
     LazyVerticalGrid(
         columns = GridCells.Fixed(2),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = ListWithFabPadding,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -174,19 +183,21 @@ fun DocumentCard(
         colors = CardDefaults.elevatedCardColors(containerColor = cardColor),
         modifier = Modifier
             .fillMaxWidth()
-            .height(140.dp)
     ) {
         Column(
+            // Не меньше, а не ровно: с крупным шрифтом строка срока обрезалась
             modifier = Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
+                .heightIn(min = 140.dp)
                 .padding(12.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = documentWithStatus.type,
+                text = storedLabel(documentWithStatus.type),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Start
             )
 
@@ -203,7 +214,8 @@ fun DocumentCard(
                         Text(
                             text = it,
                             style = MaterialTheme.typography.bodySmall,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
@@ -232,6 +244,9 @@ fun DocumentCard(
                                 // Для налога срок длинный — показываем месяцы, дни только под конец
                                 isTax && info.remainingDays >= 30 ->
                                     stringResource(R.string.document_expires_in_months, info.remainingDays / 30)
+                                info.remainingDays == 0 -> stringResource(
+                                    if (isTax) R.string.document_tax_accrual_today else R.string.document_last_day
+                                )
                                 else ->
                                     stringResource(R.string.document_expires_in_days, info.remainingDays)
                             },
@@ -296,13 +311,17 @@ fun ArchivedDocumentsList(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = document.displayName,
+                            text = storedLabel(document.displayName),
                             style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp)
                         )
                         document.cost?.let {
                             Text(
-                                text = "$it ₽",
+                                text = formatCurrency(it),
+                                maxLines = 1,
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.primary

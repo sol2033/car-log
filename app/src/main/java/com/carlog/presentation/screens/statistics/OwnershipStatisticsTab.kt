@@ -1,5 +1,7 @@
 package com.carlog.presentation.screens.statistics
 
+import com.carlog.util.formatNumber
+import com.carlog.util.formatCurrency
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -44,6 +46,11 @@ fun OwnershipStatisticsTab(
 ) {
     if (ownership == null) {
         EmptyTabContent(message = stringResource(R.string.stats_general_empty), modifier = modifier)
+        return
+    }
+
+    if (!ownership.hasContentFor(settings, repairsChart != null)) {
+        EmptyTabContent(message = stringResource(R.string.stats_blocks_empty), modifier = modifier)
         return
     }
 
@@ -92,6 +99,16 @@ fun OwnershipStatisticsTab(
         }
     }
 }
+
+/** Покажет ли вкладка хоть что-то: у части блоков без данных нет даже пояснения */
+internal fun OwnershipStatistics.hasContentFor(settings: StatisticsSettings, hasRepairsChart: Boolean): Boolean =
+    !purchaseDateKnown ||
+        // Эти два без данных объясняют, чего не хватает
+        settings.isVisible(StatisticsBlock.PRICE_SHARE) || settings.isVisible(StatisticsBlock.MARKET_VALUE) ||
+        (settings.isVisible(StatisticsBlock.UPKEEP) && upkeep != null) ||
+        (settings.isVisible(StatisticsBlock.VALUE_HISTORY) && valueHistory.isNotEmpty()) ||
+        (settings.isVisible(StatisticsBlock.REPAIRS_CUMULATIVE) && hasRepairsChart) ||
+        (settings.isVisible(StatisticsBlock.COST_PER_1000_KM) && costPer1000Km.isNotEmpty())
 
 @Composable
 private fun Hint(text: String) {

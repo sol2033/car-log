@@ -1,6 +1,8 @@
 package com.carlog.domain.model
 
 import com.carlog.util.toMileageOrNull
+import com.carlog.R
+import com.carlog.util.UiText
 
 /**
  * Правила формы обслуживания, от которых зависит, сохранится ли запись.
@@ -18,9 +20,9 @@ object BreakdownFormRules {
      * роняло сохранение в `catch`. Пользователь видел красным текст java-исключения
      * по-английски — и запись, разумеется, не сохранялась.
      */
-    fun mileageError(raw: String): String? = when {
-        raw.isBlank() -> "Обязательное поле"
-        raw.toMileageOrNull() == null -> "Пробег вводится целым числом"
+    fun mileageError(raw: String): UiText? = when {
+        raw.isBlank() -> UiText(R.string.error_required_field)
+        raw.toMileageOrNull() == null -> UiText(R.string.error_mileage_whole)
         else -> null
     }
 
